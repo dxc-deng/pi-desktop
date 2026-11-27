@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.21)
 
 project(pi-desktop VERSION 0.1.0 LANGUAGES CXX RC)
 
+set(PI_DESKTOP_VERSION_STRING "${PROJECT_VERSION}-beta.1" CACHE STRING "Human-readable version string embedded in app.rc")
+
 # VS 2026 (cl 19.51+) emits /showIncludes in UTF-8 even under CP936 consoles,
 # causing CMake's ENCODING AUTO probe to mis-decode it as "娉ㄦ剰: 鍖呭惈鏂囦欢:  ".
 # Restore the true UTF-8 prefix so Ninja strips /showIncludes and records header deps.
@@ -12,6 +14,7 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(NOT WIN32)
     message(FATAL_ERROR "pi-desktop only supports Windows.")
@@ -51,7 +54,7 @@ target_compile_definitions(pi-desktop PRIVATE
     UNICODE
     _UNICODE
     NOMINMAX
-    PI_DESKTOP_VERSION_STR="${PROJECT_VERSION}"
+    PI_DESKTOP_VERSION_STR="${PI_DESKTOP_VERSION_STRING}"
     PI_DESKTOP_VER_MAJOR=${PROJECT_VERSION_MAJOR}
     PI_DESKTOP_VER_MINOR=${PROJECT_VERSION_MINOR}
     PI_DESKTOP_VER_PATCH=${PROJECT_VERSION_PATCH}
