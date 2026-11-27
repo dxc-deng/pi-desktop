@@ -11,7 +11,7 @@
    - Node.js（可选，仅用于提交前执行 `node --check` 校验前端脚本语法）
 3. **运行期依赖**：WebView2 Runtime、`pi` CLI、`git`
 
-详细构建命令见 [README.md](README.md)。
+详细构建命令见 [README.md](../README.md)。
 
 ---
 
@@ -22,9 +22,9 @@
 - **异常边界**：WRL COM 回调与后台线程中**绝不允许未捕获异常逃逸**（否则会直接触发 `std::terminate`），新增线程入口或 COM 回调必须有 `try/catch` 兜底。
 - **字符编码边界**：来自子进程（`git`、`pi` stderr）或外部文本的字节流进入 `nlohmann::json` 前必须经过 `ToValidUtf8()` 清洗。
 - **IPC 契约同步**：新增或修改 `window.pi` 方法时，必须同步更新：
-  1. [`src/bridge_contract.h`](src/bridge_contract.h)（参数定义与 `kMethods` 校验表）
-  2. [`src/bridge.cpp`](src/bridge.cpp)（处理逻辑）
-  3. [`web/pi-shim.js`](web/pi-shim.js)（前端暴露方法）
+  1. [`src/bridge_contract.h`](../src/bridge_contract.h)（参数定义与 `kMethods` 校验表）
+  2. [`src/bridge.cpp`](../src/bridge.cpp)（处理逻辑）
+  3. [`web/pi-shim.js`](../web/pi-shim.js)（前端暴露方法）
 
 ### 前端源码（`web/`）
 - 保持零构建工具的原生 ES 模块/脚本风格，不引入需要打包器才能运行的前端构建步骤。

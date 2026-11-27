@@ -106,7 +106,11 @@ cmake --build --preset vs2026-release
 ```text
 pi-desktop/
 ├── assets/                 # 应用图标与 SVG 标识
-├── docs/                   # 架构与设计文档
+├── docs/                   # 文档与变更记录
+│   ├── architecture.md     # 架构与模块设计说明
+│   ├── CHANGELOG.md        # 版本更新记录
+│   ├── CONTRIBUTING.md     # 贡献指南
+│   └── THIRD_PARTY_NOTICES.md # 第三方组件许可声明
 ├── src/                    # Win32 宿主与 WebView2 桥接层（C++17）
 │   ├── main.cpp            # 无边框窗口、DPI、WebView2 初始化与消息循环
 │   ├── bridge.cpp/.h       # WebMessage IPC 分发、后台工作线程
@@ -122,9 +126,8 @@ pi-desktop/
 ├── web/                    # WebView2 前端界面（HTML / CSS / JS 与 vendor 库）
 ├── CMakeLists.txt
 ├── CMakePresets.json
-├── CONTRIBUTING.md
 ├── LICENSE
-└── THIRD_PARTY_NOTICES.md
+└── README.md
 ```
 
 ---
@@ -132,8 +135,9 @@ pi-desktop/
 ## 相关文档
 
 - [架构说明](docs/architecture.md)
-- [贡献指南](CONTRIBUTING.md)
-- [第三方组件许可声明](THIRD_PARTY_NOTICES.md)
+- [更新日志](docs/CHANGELOG.md)
+- [贡献指南](docs/CONTRIBUTING.md)
+- [第三方组件许可声明](docs/THIRD_PARTY_NOTICES.md)
 
 ## 许可证
 

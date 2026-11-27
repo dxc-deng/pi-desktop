@@ -2467,7 +2467,6 @@ async function setThinkingLevel(lv) {
 		S.thinkingLevel = lv;
 		renderModelPill();
 		buildModelMenu();
-		toast(`思考强度：${thinkLabel(lv)}`);
 	} catch (err) {
 		toast(`设置思考强度失败：${err.message}`, "error");
 		renderModelPill();
@@ -2643,7 +2642,6 @@ els.setAutoCompact.addEventListener("change", async () => {
 	try {
 		await command({ type: "set_auto_compaction", enabled: els.setAutoCompact.checked, timeoutMs: 10000 });
 		S.settings.autoCompaction = els.setAutoCompact.checked;
-		toast(`自动压缩：${els.setAutoCompact.checked ? "开" : "关"}`);
 	} catch (err) {
 		toast(`设置自动压缩失败：${err.message}`, "error");
 		renderSettings();
@@ -2662,7 +2660,6 @@ for (const [container, cmdType, key] of [
 			await command({ type: cmdType, mode: btn.dataset.v, timeoutMs: 10000 });
 			S.settings[key] = btn.dataset.v;
 			renderSettings();
-			toast(`已${btn.dataset.v === "all" ? "全部送达" : "逐条送达"}`);
 		} catch (err) {
 			toast(`设置失败：${err.message}`, "error");
 		}
