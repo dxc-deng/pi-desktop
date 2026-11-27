@@ -1,0 +1,23 @@
+* text=auto
+
+# Source & web assets (UTF-8)
+*.cpp text eol=lf
+*.h text eol=lf
+*.hpp text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+CMakeLists.txt text eol=lf
+
+# Windows resource & batch scripts
+*.rc text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.ico binary
+*.png binary
+*.lib binary
+*.dll binary

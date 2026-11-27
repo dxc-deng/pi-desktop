@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8">
+	<meta http-equiv="Content-Security-Policy"
+		content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+	<title>pi Desktop</title>
+	<link rel="stylesheet" href="vendor/github.min.css">
+	<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+	<div id="app">
+			<aside id="sidebar">
+				<div class="side-top">
+					<button id="btn-new-chat" class="side-btn" disabled>
+						<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg><span>新建对话</span><span class="nav-key">Ctrl+N</span>
+					</button>
+					<button id="btn-pick-folder" class="side-btn">
+						<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4.5h4l1.6 2H14v6H2v-8z"/></svg><span>选择项目文件夹</span>
+					</button>
+				</div>
+
+			<div class="sidebar-scroll">
+				<div class="section-label">项目</div>
+				<div id="recents-list"></div>
+
+				<div class="section-label">会话</div>
+				<div id="sessions-list"><div class="hint">选择项目后显示</div></div>
+			</div>
+
+			<div class="sidebar-footer">
+				<button id="btn-settings" class="side-row">
+					<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.8"/><circle cx="10" cy="11" r="1.8"/></svg><span>设置</span>
+				</button>
+			</div>
+		</aside>
+
+		<main id="main">
+			<header id="topbar">
+				<div class="tb-title">
+					<span class="title-icon" id="topbar-folder" title="未选择项目"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4.5h4l1.6 2H14v6H2v-8z"/></svg></span>
+					<input id="session-name" placeholder="新对话…" disabled spellcheck="false">
+					<span id="title-mirror" aria-hidden="true"></span>
+					<button id="btn-title-menu" class="tb-icon-btn" title="会话操作"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
+					<div id="title-menu" class="tb-menu" hidden>
+						<button class="tb-menu-item" id="tm-new-chat"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg> 新建对话<span class="mm-key">Ctrl+N</span></button>
+						<button class="tb-menu-item" id="tm-rename"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M10.3 2.8l2.9 2.9L6.5 12.4l-3.4.7.7-3.4z"/></svg> 重命名会话</button>
+						<button class="tb-menu-item" id="tm-export"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v7M5 7.5L8 10.5l3-3M3.5 12.5h9"/></svg> 导出会话（HTML）</button>
+						<div class="tb-menu-sep"></div>
+						<button class="tb-menu-item" id="tm-open-session-dir"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4.5h4l1.6 2H14v6H2v-8z"/></svg> 打开会话文件夹</button>
+						<button class="tb-menu-item" id="tm-open-config"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.8"/><circle cx="10" cy="11" r="1.8"/></svg> 打开 pi 配置</button>
+					</div>
+				</div>
+				<div class="tb-right">
+					<button id="btn-tree-view" class="tb-icon-btn" title="文件树（Ctrl+E）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 3.6h4.2v3.2H2.2zM2.2 9.2h4.2v3.2H2.2zM9.6 6.8h4.2M9.6 12.4h4.2M6.4 5.2h1.6v7.2H6.4"/></svg></button>
+					<button id="btn-diff-view" class="tb-icon-btn" title="Diff 审查（Ctrl+D）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v10M12 3v10M2.2 5.5L4 3.7l1.8 1.8M14 10.5l-1.8 1.8L10.4 10.5"/></svg></button>
+					<button id="btn-toggle-sidebar" class="tb-icon-btn" title="显示/隐藏侧栏"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button>
+					<div class="tb-win-controls">
+						<button id="win-min" class="tb-win-btn" title="最小化"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 8h9"/></svg></button>
+						<button id="win-max" class="tb-win-btn" title="最大化 / 还原"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg></button>
+						<button id="win-close" class="tb-win-btn close" title="关闭"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+					</div>
+				</div>
+			</header>
+
+			<div id="banner" hidden>
+				<div id="banner-text"></div>
+				<div class="banner-actions">
+					<button id="btn-banner-restart" class="btn">重启会话</button>
+					<button id="btn-banner-close" class="btn">关闭</button>
+				</div>
+			</div>
+
+			<div id="chat"></div>
+
+			<!-- 文件树：与 #chat / #diff-view 三者互斥。必须是它们的兄弟节点 -->
+			<div id="tree-view" hidden>
+				<div class="tv-head">
+					<span class="tv-title" id="tv-title">文件</span>
+					<div class="spacer"></div>
+					<button class="btn tv-refresh" id="tv-refresh" title="重新扫描">刷新</button>
+				</div>
+				<div class="tv-body" id="tv-nodes" role="tree" aria-label="项目文件树"></div>
+			</div>
+
+			<!-- Diff 审查：与 #chat 互斥显示。必须是 #chat 的兄弟节点 —— #chat > * 是验收契约 -->
+			<div id="diff-view" hidden>
+				<div class="dv-head">
+					<span class="dv-branch" id="dv-branch"></span>
+					<span class="dv-summary" id="dv-summary"></span>
+					<div class="spacer"></div>
+					<label class="dv-filter">
+						<input type="checkbox" id="dv-only-session">
+						<span>只看本会话</span>
+					</label>
+					<button class="btn dv-refresh" id="dv-refresh" title="重新扫描">刷新</button>
+				</div>
+				<div class="dv-body">
+					<div class="dv-files" id="dv-files"></div>
+					<div class="dv-pane" id="dv-pane"></div>
+				</div>
+			</div>
+
+			<div id="boot-overlay" hidden>
+				<div class="boot-card">
+					<div class="boot-spinner"></div>
+					<div id="boot-text">正在连接 pi…</div>
+				</div>
+			</div>
+
+			<div id="queue-bar" hidden>
+				<span class="queue-label">待发队列：</span>
+				<div id="queue-items"></div>
+			</div>
+
+			<div id="widget-above"></div>
+			<div id="composer">
+				<div id="cmd-popup" hidden></div>
+				<div id="file-popup" hidden></div>
+				<div id="composer-box">
+					<div id="model-menu" hidden>
+						<div class="mm-search">
+							<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4"/><path d="M10.5 10.5L14 14"/></svg>
+							<input id="mm-search" type="text" placeholder="搜索模型…" spellcheck="false" autocomplete="off">
+						</div>
+						<div id="mm-models"></div>
+						<div class="mm-foot">
+							<span class="mm-kbd">↑↓ 选择 · Enter 切换 · ←→ 思考 · Esc 关闭</span>
+							<span id="mm-sub" class="mm-sub"></span>
+						</div>
+					</div>
+					<div id="attachments" hidden></div>
+					<textarea id="input" rows="1" placeholder="给 pi 发消息…（Enter 发送，Shift+Enter 换行）"
+						spellcheck="false"></textarea>
+					<div id="composer-bar">
+						<button id="btn-attach" class="round-btn" title="添加图片附件"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
+						<span id="ctx-ring" hidden title="">
+							<svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8"></circle><circle class="arc" cx="10" cy="10" r="8"></circle></svg>
+							<span id="ctx-ring-text"></span>
+						</span>
+						<select id="send-mode" hidden title="发送方式">
+							<option value="steer">插话</option>
+							<option value="followUp">完成后发送</option>
+						</select>
+						<div class="spacer"></div>
+						<span id="stream-dot" class="spinner" hidden></span>
+						<button id="model-pill" class="pill" disabled title="模型与思考强度（Ctrl+T）">
+							<span id="model-pill-name">未选择模型</span>
+							<span id="model-pill-thinking" hidden></span>
+							<span class="chev">▾</span>
+						</button>
+						<button id="btn-send" class="send-btn" disabled title="发送（Enter）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg></button>
+					</div>
+				</div>
+			</div>
+			<div id="widget-below"></div>
+			<footer id="statusbar">
+				<span id="usage-stats" hidden></span>
+				<span id="ext-status"></span>
+			</footer>
+		</main>
+	</div>
+
+	<div id="toast-container"></div>
+
+	<!-- 命令面板：命令 / 技能 / 会话 / 文件 统一入口（Ctrl+K） -->
+	<div id="palette-overlay" hidden>
+		<div id="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+			<div class="pal-input">
+				<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.1"/><path d="M10.2 10.2L13.6 13.6"/></svg>
+				<input id="pal-search" type="text" placeholder="搜索命令、会话、文件…" spellcheck="false" autocomplete="off" aria-label="搜索">
+			</div>
+			<div id="pal-list" role="listbox" aria-label="结果"></div>
+			<div class="pal-foot">
+				<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+				<span><kbd>Enter</kbd> 执行</span>
+				<span><kbd>Tab</kbd> 换分组</span>
+				<span class="pal-scope" id="pal-scope">全部</span>
+			</div>
+		</div>
+	</div>
+
+	<div id="settings-menu" hidden>
+		<div class="sm-section">会话行为</div>
+		<div class="sm-row">
+			<span>自动压缩上下文</span>
+			<span class="switch"><input type="checkbox" id="set-auto-compact"><i></i></span>
+		</div>
+		<div class="sm-row">
+			<span>插话送达</span>
+			<div class="seg" id="set-steer-mode">
+				<button data-v="all">全部</button><button data-v="one-at-a-time">逐条</button>
+			</div>
+		</div>
+		<div class="sm-row">
+			<span>完成后发送</span>
+			<div class="seg" id="set-follow-mode">
+				<button data-v="all">全部</button><button data-v="one-at-a-time">逐条</button>
+			</div>
+		</div>
+		<div class="sm-row">
+			<span>工具审批</span>
+			<div class="seg" id="set-approval-mode">
+				<button data-v="off">关闭</button><button data-v="writes">写操作</button><button data-v="all">全部</button>
+			</div>
+		</div>
+			<div class="sm-section">路径</div>
+			<div class="sm-path"><span class="k">版本</span><span class="v" id="set-app-version" title=""></span></div>
+			<div class="sm-path"><span class="k">pi</span><span class="v" id="set-pi-path" title=""></span></div>
+			<div class="sm-path"><span class="k">会话</span><span class="v" id="set-sessions-dir" title=""></span></div>
+			<div class="sm-actions">
+				<button id="btn-open-config" class="btn">打开 pi 配置</button>
+				<button id="btn-open-session" class="btn">打开会话文件夹</button>
+			</div>
+			<div class="sm-actions">
+				<button id="btn-open-log" class="btn">打开日志</button>
+				<button id="btn-copy-diagnostics" class="btn">复制诊断信息</button>
+			</div>
+	</div>
+	<div id="ctx-menu" hidden></div>
+
+	<div id="modal-overlay" hidden>
+		<div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+			<div class="modal-head">
+				<span class="mi" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.4l5.6 10.2H2.4z"/><path d="M8 6.4v3M8 11.2h.01"/></svg></span>
+				<div class="modal-head-txt">
+					<div id="modal-title"></div>
+					<div class="modal-sub" hidden></div>
+				</div>
+			</div>
+			<div class="modal-body">
+				<div id="modal-message" hidden></div>
+			</div>
+			<div id="modal-options"></div>
+			<textarea id="modal-input" hidden spellcheck="false"></textarea>
+			<div id="modal-actions"></div>
+		</div>
+	</div>
+
+	<script src="vendor/marked.min.js"></script>
+	<script src="vendor/purify.min.js"></script>
+	<script src="vendor/highlight.min.js"></script>
+	<script src="pi-shim.js"></script>
+	<script src="renderer.js"></script>
+</body>
+</html>
