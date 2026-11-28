@@ -233,18 +233,25 @@ void PostPiEvent(HWND hwnd, json& ev) {
 }
 
 // pi 版本缓存：探测要 spawn 进程（最长 3 秒），只在后台线程写。
-// 用 mutex 而非 atomic<string> 是为了避免读写撕裂。
+// 用 mutex + 代际号避免用户切换 pi 路径期间被旧探测结果写回覆盖。
 std::mutex g_piVersionMtx;
 std::string g_piVersionCached;
+uint64_t g_piVersionGen = 0;
 
-std::string CachedPiVersion() {
+std::pair<std::string, uint64_t> CachedPiVersionSnap() {
 	std::lock_guard<std::mutex> lock(g_piVersionMtx);
-	return g_piVersionCached;
+	return { g_piVersionCached, g_piVersionGen };
 }
 
-void SetCachedPiVersion(const std::string& v) {
+void InvalidateCachedPiVersion() {
 	std::lock_guard<std::mutex> lock(g_piVersionMtx);
-	g_piVersionCached = v;
+	g_piVersionCached.clear();
+	++g_piVersionGen;
+}
+
+void SetCachedPiVersionIfGen(uint64_t expectedGen, const std::string& v) {
+	std::lock_guard<std::mutex> lock(g_piVersionMtx);
+	if (g_piVersionGen == expectedGen) g_piVersionCached = v;
 }
 // ---- sessions:list 后台扫描 ----
 // ListSessions 要读所有会话文件的前缀（可能上百毫秒到数秒），放在工作线程做；
@@ -313,8 +320,10 @@ void GitWorkerLoop(AppState* app) {
 			try {
 				if (job.method == "app:pi-version") {
 					// 前端是 fire-and-forget 调的，这里算完再回，UI 线程全程不阻塞
-					data = GetPiVersion(ResolvePiPath(app->recents.GetPiPath()));
-					SetCachedPiVersion(data.get<std::string>());
+					const uint64_t gen = CachedPiVersionSnap().second;
+					const std::wstring piPath = ResolvePiPath(app->recents.GetPiPath());
+					data = GetPiVersion(piPath);
+					SetCachedPiVersionIfGen(gen, data.get<std::string>());
 				} else if (job.method == "git:status") {
 					const std::string root = GitRepoRoot(job.cwd);
 					if (root.empty()) {
@@ -470,11 +479,31 @@ void LifecycleWorkerLoop(AppState* app) {
 			batch.clear();
 			batch.swap(app->lifecyclePending_);
 		}
-		for (const auto& job : batch) {
+		auto isSuperseded = [&](size_t idx, const std::string& m) -> bool {
+			const bool isSession = (m == "session:start" || m == "session:stop");
+			const bool isWatch = (m == "files:watch");
+			if (!isSession && !isWatch) return false;
+			auto matchesSameGroup = [&](const LifecycleJob& other) {
+				return isSession ? (other.method == "session:start" || other.method == "session:stop")
+					: (other.method == "files:watch");
+			};
+			for (size_t j = idx + 1; j < batch.size(); ++j) {
+				if (matchesSameGroup(batch[j])) return true;
+			}
+			std::lock_guard<std::mutex> lock(app->lifecycleMtx_);
+			for (const auto& q : app->lifecyclePending_) {
+				if (matchesSameGroup(q)) return true;
+			}
+			return false;
+		};
+		for (size_t i = 0; i < batch.size(); ++i) {
+			const auto& job = batch[i];
 			json data;
 			std::string error;
 			try {
-				if (job.method == "session:start") {
+				if (isSuperseded(i, job.method)) {
+					error = "已被更新的请求取代";
+				} else if (job.method == "session:start") {
 					app->session.stop();
 					app->sessionActive = false;
 
@@ -753,7 +782,7 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 			return;
 		}
 		app.recents.SetPiPath(wpath);
-		SetCachedPiVersion("");
+		InvalidateCachedPiVersion();
 		Reply(app, jsId, true, WideToUtf8(ResolvePiPath(wpath)), "");
 		return;
 	}
@@ -979,7 +1008,7 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 		// 版本探测要 spawn 一个进程并等它退出（最长 3 秒）。UI 线程不能等：
 		// 前端是 fire-and-forget 调用的，卡住的是整个消息循环。
 		// 缓存命中直接回；否则丢给后台线程（复用 git worker 队列，避免再开一套）。
-		const std::string cached = CachedPiVersion();
+		const std::string cached = CachedPiVersionSnap().first;
 		if (!cached.empty()) {
 			Reply(app, jsId, true, cached, "");
 			return;

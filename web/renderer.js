@@ -619,6 +619,7 @@ function pathsMatch(sessionPath, gitRelPath, repoRoot) {
 /** 主区视图切换：chat / diff / tree 三者互斥。
  *  单一入口，避免各处分别改 hidden 导致状态打架。 */
 function setView(name) {
+	closeCtxMenu();
 	const view = ["chat", "diff", "tree"].includes(name) ? name : "chat";
 	S.diffView = view === "diff";
 	els.chat.hidden = view !== "chat";
@@ -1049,6 +1050,48 @@ function treeBadge(git) {
 	return { ch: "M", cls: "modified" };
 }
 
+/**
+ * 重扫文件树后重新挂载之前按需展开过的深层目录（relDir 懒加载节点），
+ * 防止 FileWatcher 自动刷新把已展开的深层目录退回 truncated 空壳。
+ */
+async function hydrateOpenTruncatedNodes(nodes, forCwd, seq) {
+	for (let pass = 0; pass < 8; pass++) {
+		const pending = [];
+		const collect = (list) => {
+			if (!Array.isArray(list)) return;
+			for (const n of list) {
+				if (!n || !n.dir) continue;
+				const kids = Array.isArray(n.children) ? n.children : [];
+				if (n.truncated && kids.length === 0 && S.treeOpen.has(n.path)) {
+					pending.push(n);
+				} else if (kids.length > 0 && S.treeOpen.has(n.path)) {
+					collect(kids);
+				}
+			}
+		};
+		collect(nodes);
+		if (pending.length === 0) break;
+		const subs = await Promise.all(pending.map((n) =>
+			window.pi.filesTree(3, forCwd, n.path).catch(() => null),
+		));
+		if (forCwd !== S.cwd || seq !== S.treeRefreshSeq) return false;
+		let hydratedAny = false;
+		pending.forEach((n, idx) => {
+			const sub = subs[idx];
+			if (sub && Array.isArray(sub.nodes)) {
+				n.children = sub.nodes;
+				n.truncated = false;
+				hydratedAny = true;
+			} else {
+				// 目录已不存在或展开失败：清理展开态，避免出现无子项的"假展开"箭头
+				S.treeOpen.delete(n.path);
+			}
+		});
+		if (!hydratedAny) break;
+	}
+	return true;
+}
+
 async function refreshTree() {
 	// 合并刷新：watcher 一次保存会触发多轮事件，且用户手动刷新可能叠加。
 	// 旧实现每次都清空 DOM 并发新请求，事件风暴下树会一直停在"正在扫描"。
@@ -1059,6 +1102,7 @@ async function refreshTree() {
 	}
 	const forCwd = S.cwd;
 	if (!forCwd) return;
+	const seq = (S.treeRefreshSeq = (S.treeRefreshSeq || 0) + 1);
 	S.treeInFlight = true;
 	try {
 		let data;
@@ -1070,9 +1114,19 @@ async function refreshTree() {
 			}
 			return;
 		}
-		if (forCwd !== S.cwd) return;
-		S.treeData = data || {};
+		if (forCwd !== S.cwd || seq !== S.treeRefreshSeq) return;
+		const nextData = data || {};
+		if (S.treeOpen.size > 0 && Array.isArray(nextData.nodes)) {
+			const ok = await hydrateOpenTruncatedNodes(nextData.nodes, forCwd, seq);
+			if (!ok || forCwd !== S.cwd) return;
+		}
+		const prevScroll = els.tvNodes.scrollTop;
+		S.treeData = nextData;
 		renderTree();
+		els.tvNodes.scrollTop = prevScroll;
+		if (els.tvPreview && !els.tvPreview.hidden && S.treePreviewPath) {
+			previewTreeFile(S.treePreviewPath, { preserveScroll: true });
+		}
 	} finally {
 		S.treeInFlight = false;
 		if (S.treeQueued) {
@@ -1102,14 +1156,17 @@ function closeTreePreview() {
 	}
 }
 
-async function previewTreeFile(relPath) {
+async function previewTreeFile(relPath, { preserveScroll = false } = {}) {
 	if (!relPath || !S.cwd) return;
 	const seq = (S.treePreviewSeq = (S.treePreviewSeq || 0) + 1);
 	const forCwd = S.cwd;
+	const prevScroll = preserveScroll ? els.tvPreviewBody.scrollTop : 0;
 	S.treePreviewPath = relPath;
 	els.tvPreview.hidden = false;
 	els.tvPreviewPath.textContent = relPath;
-	els.tvPreviewBody.innerHTML = '<div class="tv-empty">正在读取文件内容…</div>';
+	if (!preserveScroll) {
+		els.tvPreviewBody.innerHTML = '<div class="tv-empty">正在读取文件内容…</div>';
+	}
 	try {
 		const res = await window.pi.filesRead(relPath, forCwd);
 		if (seq !== S.treePreviewSeq || S.cwd !== forCwd) return;
@@ -1134,6 +1191,7 @@ async function previewTreeFile(relPath) {
 		if ((res.content || "").length <= 200000) {
 			try { hljs.highlightElement(code); } catch { /* 忽略高亮失败 */ }
 		}
+		if (preserveScroll) els.tvPreviewBody.scrollTop = prevScroll;
 	} catch (err) {
 		if (seq !== S.treePreviewSeq || S.cwd !== forCwd) return;
 		els.tvPreviewBody.innerHTML = `<div class="tv-empty">读取失败：${escapeHtml(err.message)}</div>`;
@@ -1159,10 +1217,10 @@ function treeRow(node, depth) {
 	row.style.paddingLeft = 6 + depth * 14 + "px";
 	row.setAttribute("role", "treeitem");
 	row.dataset.path = node.path;
-	if (node.dir) row.setAttribute("aria-expanded", S.treeOpen.has(node.path) ? "true" : "false");
-
 	const children = Array.isArray(node.children) ? node.children : [];
 	const hasKids = node.dir && (children.length > 0 || node.truncated);
+	const isExpanded = node.dir && S.treeOpen.has(node.path) && (children.length > 0 || !!node._loading);
+	if (node.dir) row.setAttribute("aria-expanded", isExpanded ? "true" : "false");
 
 	// 折叠箭头（仅目录有）
 	const chev = document.createElement("span");
@@ -1203,7 +1261,7 @@ function treeRow(node, depth) {
 
 	if (hasKids) {
 		row.addEventListener("click", async () => {
-			if (S.treeOpen.has(node.path)) {
+			if (isExpanded) {
 				S.treeOpen.delete(node.path);
 				renderTree();
 				return;
@@ -2882,6 +2940,9 @@ async function applyPiPathConfig(path) {
 		if (els.chat.querySelector(".welcome")) {
 			clearChat();
 			appendWelcome();
+		} else if (!piPathMissing() && S.sessionMeta && S.connect.status === "failed") {
+			closeSettingsMenu();
+			startProject(S.sessionMeta.cwd, S.sessionMeta.sessionPath);
 		}
 	} catch (err) {
 		toast(`保存 pi 路径失败：${err.message}`, "error");
