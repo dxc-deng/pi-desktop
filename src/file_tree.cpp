@@ -35,6 +35,14 @@ int StatusRank(const std::string& s) {
 	return 2; // M / R
 }
 
+std::string StatusFromRank(int rank) {
+	if (rank <= 0) return {};
+	if (rank >= 4) return " D";
+	if (rank == 3) return "A ";
+	if (rank == 1) return "??";
+	return " M";
+}
+
 std::string RelJoin(const std::string& rel, const std::string& name) {
 	return rel.empty() ? name : rel + "/" + name;
 }
@@ -87,6 +95,18 @@ void Walk(const std::wstring& dir, const std::string& rel, int depth, int maxDep
 					} while (FindNextFileW(ph, &probe));
 					FindClose(ph);
 				}
+				if (node.truncated) {
+					// 超出深度未继续向下扫描时，仍从 gitMap 前缀汇总更深层的改动状态
+					const std::string prefix = node.relPath + "/";
+					int best = StatusRank(node.gitStatus);
+					for (auto gitIt = gitMap.lower_bound(prefix);
+						gitIt != gitMap.end() && gitIt->first.rfind(prefix, 0) == 0;
+						++gitIt) {
+						const int r = StatusRank(gitIt->second);
+						if (r > best) best = r;
+					}
+					if (best > 0 && node.gitStatus.empty()) node.gitStatus = StatusFromRank(best);
+				}
 			}
 			RollupDirStatus(node);
 			dirs.push_back(std::move(node));
@@ -122,17 +142,29 @@ void RollupDirStatus(FileTreeNode& node) {
 	}
 	// 目录自身没有直接状态但子项有改动时，给一个代表性标记供前端上色
 	if (best == 0) node.gitStatus.clear();
-	else if (node.gitStatus.empty()) {
-		node.gitStatus = best >= 4 ? " D" : (best == 3 ? "A " : (best == 1 ? "??" : " M"));
-	}
+	else if (node.gitStatus.empty()) node.gitStatus = StatusFromRank(best);
 }
 
 std::vector<FileTreeNode> BuildFileTree(const std::wstring& root, int maxDepth,
-	const std::map<std::string, std::string>& gitStatusMap) {
+	const std::map<std::string, std::string>& gitStatusMap,
+	const std::string& relDir) {
 	std::vector<FileTreeNode> out;
 	std::wstring base = TrimTrailingSep(root);
 	if (base.empty() || !DirExists(base)) return out;
 	if (maxDepth < 0) maxDepth = 0;
-	Walk(base, "", 0, maxDepth, gitStatusMap, &out);
+
+	if (relDir.empty()) {
+		Walk(base, "", 0, maxDepth, gitStatusMap, &out);
+		return out;
+	}
+
+	std::wstring subFull;
+	std::string err;
+	if (!ResolveSafeChildPath(base, relDir, subFull, err) || !DirExists(subFull)) return out;
+	std::string cleanRel = relDir;
+	for (auto& c : cleanRel) if (c == '\\') c = '/';
+	while (!cleanRel.empty() && cleanRel.back() == '/') cleanRel.pop_back();
+	while (cleanRel.rfind("./", 0) == 0) cleanRel.erase(0, 2);
+	Walk(subFull, cleanRel, 0, maxDepth, gitStatusMap, &out);
 	return out;
 }

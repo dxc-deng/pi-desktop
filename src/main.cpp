@@ -300,6 +300,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 				}
 			}
 		}
+		g_app.StopLifecycleWorker(); // 先停止生命周期工作线程（避免它正在 start 新会话或重启监听）
 		g_app.session.stop();
 		g_app.StopSessionsWorker(); // 等会话列表扫描线程收尾（避免退出时销毁仍在运行的线程）
 		g_app.StopGitWorker();      // 同上：git 任务线程

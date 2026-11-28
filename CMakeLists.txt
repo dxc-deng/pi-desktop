@@ -91,3 +91,40 @@ add_custom_command(TARGET pi-desktop POST_BUILD
         "$<TARGET_FILE_DIR:pi-desktop>/resources"
     COMMENT "Copying web and resources assets to output directory"
 )
+
+option(BUILD_TESTING "Build pi-desktop unit tests" ON)
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(pi-desktop-tests
+        tests/test_core.cpp
+        src/util.cpp
+        src/sessions_store.cpp
+        src/file_tree.cpp
+        src/git_util.cpp
+        src/pi_session.cpp
+    )
+    target_include_directories(pi-desktop-tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
+    )
+    target_compile_definitions(pi-desktop-tests PRIVATE
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        PI_DESKTOP_VERSION_STR="${PI_DESKTOP_VERSION_STRING}"
+    )
+    if(MSVC)
+        target_compile_options(pi-desktop-tests PRIVATE /utf-8 /W4 /EHsc)
+    endif()
+    target_link_libraries(pi-desktop-tests PRIVATE version ole32 shell32 user32)
+    add_test(NAME pi_desktop_core_tests COMMAND pi-desktop-tests)
+
+    find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        add_test(
+            NAME pi_desktop_approval_ext_tests
+            COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_approval_ext.mjs"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
+    endif()
+endif()

@@ -46,6 +46,9 @@ cmake --preset ninja-release
 cmake --build --preset ninja-release
 cmake --preset ninja-debug
 cmake --build --preset ninja-debug
+
+# 3. 运行 CTest 单元测试
+ctest --test-dir build/ninja-release --output-on-failure
 ```
 
 同时确保不要将本地 `build/`、`out/`、IDE 缓存或个人路径信息提交进仓库。

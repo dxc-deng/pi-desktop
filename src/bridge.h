@@ -4,10 +4,12 @@
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "pi_session.h"
@@ -18,15 +20,29 @@
 constexpr UINT WM_APP_PI_EVENT = WM_APP + 1;     // {kind,payload} 事件转发给 JS
 constexpr UINT WM_APP_BRIDGE_REPLY = WM_APP + 2; // invoke 应答转发给 JS
 
-// git 后台任务：一次 diff/status/discard 请求。
+// git / 文件后台任务：一次 diff/status/discard/tree/read 请求。
 // cwd 在入队时复制（UI 线程写 sessionCwd，工作线程不能直接读 AppState）。
 struct GitJob {
 	nlohmann::json jsId;
-	std::string method;  // git:status | git:diff | git:discard | files:tree
+	std::string method;  // git:status | git:diff | git:discard | files:tree | files:read | files:list | app:pi-version
 	std::wstring cwd;
 	std::string path;
-	std::string origPath; // discard 的 rename 原路径（可选）
+	std::string origPath; // discard 的 rename 原路径 / files:tree 的 relDir（可选）
 	bool staged = false;
+};
+
+// 生命周期/重 I/O 后台任务（避免在 UI 线程同步阻塞）：
+// session:start / session:stop / files:watch / dialog:pick-images 编码
+struct LifecycleJob {
+	nlohmann::json jsId;
+	std::string method;
+	std::wstring cwd;
+	std::wstring sessionPath;
+	std::wstring piPath;
+	std::string approval;
+	std::wstring extPath;
+	bool watchOn = false;
+	std::vector<std::wstring> imagePaths;
 };
 
 struct AppState {
@@ -35,7 +51,7 @@ struct AppState {
 	PiSession session;
 	std::wstring sessionCwd;
 	std::wstring sessionPath; // 空 = 新会话
-	bool sessionActive = false;
+	std::atomic<bool> sessionActive{ false };
 	RecentsStore recents;
 
 	// sessions:list 后台扫描（读全部会话文件前缀，可能上百毫秒~数秒，不能占 UI 线程）
@@ -56,7 +72,16 @@ struct AppState {
 	void EnsureGitWorker();
 	void StopGitWorker();
 
-	// 项目目录监听（前端打开文件树时才启动，关闭时停止）
+	// 生命周期与重 I/O 后台任务（串行执行 session启停 / watcher启停 / 图片读取编码）
+	std::mutex lifecycleMtx_;
+	std::condition_variable lifecycleCv_;
+	std::vector<LifecycleJob> lifecyclePending_;
+	std::thread lifecycleWorker_;
+	bool lifecycleShutdown_ = false;
+	void EnsureLifecycleWorker();
+	void StopLifecycleWorker();
+
+	// 项目目录监听（仅由 lifecycleWorker_ 和关闭阶段访问）
 	FileWatcher watcher;
 };
 

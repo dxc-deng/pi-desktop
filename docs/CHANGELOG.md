@@ -3,9 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **审查页增强**：支持未跟踪（`??`）文件内容预览与部分暂存（`MM`/`AM`/`RM`）工作区/已暂存双状态差异展示，并将「Diff 审查」统一简化为「审查」。
+- **文件树懒加载与预览**：支持 `relDir` 按需展开超深层目录、文件行右键菜单（预览文件内容、`@` 引用、在资源管理器中显示、复制相对/完整路径）以及只读代码预览面板。
+- **外观与 `pi` 路径引导**：新增跟随系统 / 浅色 / 深色主题切换（含深色语法高亮），在设置面板与欢迎页支持手动选择与持久化 `pi` 可执行文件路径。
+- **工程化与安装版**：新增 `tests/`（CTest 单元测试 + 审批扩展测试）、`.github/workflows/ci.yml` CI 工作流以及 `installer/pi-desktop.nsi` Windows 安装包构建配置。
 - 内置工具审批扩展 [`resources/pi-approval-extension.js`](../resources/pi-approval-extension.js) 并恢复设置面板中的「工具审批」开关，构建与 Release 打包自动包含 `resources/`。
 - 为助手消息中的 Markdown 代码块和助手回复尾栏增加一键复制按钮。
 - 将待办清单保存至 [`docs/TODO.md`](TODO.md)，精简并整理文档目录结构。
+
+### Changed
+- 架构后台化：将 `session:start`、`session:stop`、`files:watch` 与多图 Base64 编码迁移至独立 `LifecycleWorkerLoop` 后台线程，消除 UI 线程阻塞。
+- 长会话历史渲染 `renderRebuiltMessages()` 通过 `IntersectionObserver` 对非首屏历史代码块延迟高亮。
+- 在命令面板补齐「文件树 (`Ctrl+E`)」切换项。
 
 ### Fixed
 - 为无边框宿主窗口补充 `WS_SYSMENU` 样式，完善系统关闭 / 任务栏菜单行为。
@@ -20,7 +29,7 @@
 - 通过 `pi --mode rpc` 启动与复用本地 `pi` CLI 会话（兼容 `pi.exe` 与 npm 全局安装的 `pi.cmd`），支持自动延续最近会话、新建/切换/重命名/删除与导出 HTML 会话。
 - 流式 Markdown 渲染（`marked` + `DOMPurify` + `highlight.js`）、可折叠思考块、工具调用时间线与 `edit`/`write` 增量 Diff 卡片。
 - 模型与思考强度快速切换面板（`Ctrl+T`）、全局命令面板（`Ctrl+K`）、`/` 命令补全与 `@` 文件引用补全。
-- 原生文件树视图（`Ctrl+E`）与 `ReadDirectoryChangesW` 实时目录监听、Git Diff 审查视图（`Ctrl+D`）及单文件改动丢弃。
+- 原生文件树视图（`Ctrl+E`）与 `ReadDirectoryChangesW` 实时目录监听、Git 审查视图（`Ctrl+D`）及单文件改动丢弃。
 - 支持通过多选对话框、剪贴板粘贴与拖拽添加图片附件（单张上限 5 MB）。
 - 静态链接 VC++ 运行库（`/MT`）与 `WebView2LoaderStatic.lib`，绿色压缩包解压即可运行（需系统已安装 WebView2 Runtime 与 `pi` CLI）。
 

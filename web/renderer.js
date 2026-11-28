@@ -63,7 +63,10 @@ const els = {
 	setSteerMode: $("#set-steer-mode"),
 	setFollowMode: $("#set-follow-mode"),
 	setApprovalMode: $("#set-approval-mode"),
+	setThemeMode: $("#set-theme-mode"),
 	setPiPath: $("#set-pi-path"),
+	btnPickPi: $("#btn-pick-pi"),
+	btnResetPi: $("#btn-reset-pi"),
 	setAppVersion: $("#set-app-version"),
 	setSessionsDir: $("#set-sessions-dir"),
 	btnOpenConfig: $("#btn-open-config"),
@@ -93,7 +96,7 @@ const els = {
 	modalOptions: $("#modal-options"),
 	modalInput: $("#modal-input"),
 	modalActions: $("#modal-actions"),
-	// Diff 审查视图
+	// 审查视图
 	btnDiffView: $("#btn-diff-view"),
 	diffView: $("#diff-view"),
 	dvBranch: $("#dv-branch"),
@@ -115,6 +118,11 @@ const els = {
 	tvTitle: $("#tv-title"),
 	tvNodes: $("#tv-nodes"),
 	tvRefresh: $("#tv-refresh"),
+	tvPreview: $("#tv-preview"),
+	tvPreviewPath: $("#tv-preview-path"),
+	tvPreviewBody: $("#tv-preview-body"),
+	tvPreviewQuote: $("#tv-preview-quote"),
+	tvPreviewClose: $("#tv-preview-close"),
 };
 
 const S = {
@@ -132,11 +140,13 @@ const S = {
 	explicitName: "", // 用户显式设置的会话名（ 空串 = 未命名）
 	commands: [],
 	piPath: "",
+	piPathConfigured: "",
 	piVersion: "",
 	appVersion: "",
 	logPath: "",
 	homeDir: "",
 	sessionsRoot: "",
+	themeMode: "auto",
 	settings: { autoCompaction: true, steeringMode: "one-at-a-time", followUpMode: "one-at-a-time" },
 	approvalMode: "off",
 	queue: { steering: [], followUp: [] },
@@ -154,12 +164,13 @@ const S = {
 	filesCwd: null, // 缓存属于哪个项目：只按时间失效会让切项目后拿到旧列表
 	filesLoading: false,
 	sessionFiles: new Set(), // 本会话被 edit/write 指到的文件（相对项目根，POSIX 分隔符）
-	diffView: false, // 当前是否在 Diff 审查视图
+	diffView: false, // 当前是否在审查视图
 	diffData: null, // { isRepo, root, branch, files }
 	diffOpen: new Set(), // 已展开的文件路径
 	diffOnlySession: false,
 	treeData: null, // { isRepo, root, nodes }
 	treeOpen: new Set(), // 已展开的目录路径
+	treePreviewPath: null, // 文件树右侧当前预览的相对路径
 	watchOn: false, // 目录监听是否已启动
 	watchRoot: null, // 监听中的目录（用于切换项目时重启监听）
 	fileMatches: [],
@@ -481,6 +492,9 @@ function renderExtWidgets() {
 
 function clearChat() {
 	els.chat.innerHTML = "";
+	if (typeof lazyHljsObserver !== "undefined" && lazyHljsObserver) {
+		lazyHljsObserver.disconnect();
+	}
 	S.live = null;
 	S.toolCards = new Map();
 	// 本会话改动文件集合与新会话同生命周期。注意语义边界：
@@ -491,6 +505,7 @@ function clearChat() {
 	S.diffOpen = new Set();
 	S.treeData = null;
 	S.diffData = null;
+	if (typeof closeTreePreview === "function") closeTreePreview();
 	// 切换项目时打破刷新合并：旧项目的在途请求可能长时间不返回或返回旧数据
 	S.treeInFlight = false;
 	S.treeQueued = false;
@@ -499,7 +514,35 @@ function clearChat() {
 }
 
 // ---------------------------------------------------------------------------
-// Diff 审查视图
+// 主题切换（自动 / 浅色 / 深色）
+// ---------------------------------------------------------------------------
+
+const themeMedia = typeof window.matchMedia === "function"
+	? window.matchMedia("(prefers-color-scheme: dark)")
+	: null;
+
+function applyTheme(mode) {
+	const valid = mode === "light" || mode === "dark" ? mode : "auto";
+	S.themeMode = valid;
+	const dark = valid === "dark" || (valid === "auto" && !!(themeMedia && themeMedia.matches));
+	document.documentElement.dataset.theme = valid;
+	document.documentElement.dataset.resolvedTheme = dark ? "dark" : "light";
+	if (els.setThemeMode) {
+		els.setThemeMode.querySelectorAll("button[data-v]").forEach((b) => {
+			b.classList.toggle("on", b.dataset.v === valid);
+		});
+	}
+}
+
+if (themeMedia && typeof themeMedia.addEventListener === "function") {
+	themeMedia.addEventListener("change", () => {
+		if (S.themeMode === "auto") applyTheme("auto");
+	});
+}
+applyTheme(localStorage.getItem("pi-theme") || "auto");
+
+// ---------------------------------------------------------------------------
+// 审查视图
 // ---------------------------------------------------------------------------
 
 /** 项目文件列表缓存是否可用。
@@ -769,7 +812,7 @@ async function toggleDiffFile(path, itemEl) {
 	await renderDiffPane();
 }
 
-/** 渲染右侧 diff 区：把所有已展开文件的 diff 拼起来。 */
+/** 渲染右侧审查区：把所有已展开文件的 diff 拼起来（含部分暂存双状态与未跟踪文件）。 */
 async function renderDiffPane() {
 	const paneSeq = (S.diffPaneSeq = (S.diffPaneSeq || 0) + 1);
 	const paths = [...S.diffOpen];
@@ -777,18 +820,28 @@ async function renderDiffPane() {
 		els.dvPane.innerHTML = '<div class="dv-empty">从左侧选择一个文件查看改动。</div>';
 		return;
 	}
-	els.dvPane.innerHTML = '<div class="dv-empty">正在读取 diff…</div>';
+	els.dvPane.innerHTML = '<div class="dv-empty">正在读取改动…</div>';
 	const files = (S.diffData && S.diffData.files) || [];
 	// 并发取，任一失败不影响其他
 	const results = await Promise.all(paths.map(async (p) => {
 		const entry = files.find((f) => f.path === p) || {};
+		const sections = [];
 		try {
-			// 未跟踪文件用 --no-index 之外的方式无法 diff，这里退回 staged 视图
-			const staged = !!entry.staged;
-			const r = await window.pi.gitDiff(p, staged);
-			return { path: p, staged, blocks: (r && r.blocks) || [], truncated: !!(r && r.truncated) };
+			if (entry.staged && entry.worktree) {
+				const [wt, st] = await Promise.all([
+					window.pi.gitDiff(p, false),
+					window.pi.gitDiff(p, true),
+				]);
+				sections.push({ label: "工作区改动", staged: false, blocks: (wt && wt.blocks) || [], truncated: !!(wt && wt.truncated) });
+				sections.push({ label: "已暂存改动", staged: true, blocks: (st && st.blocks) || [], truncated: !!(st && st.truncated) });
+			} else {
+				const staged = !!entry.staged;
+				const r = await window.pi.gitDiff(p, staged);
+				sections.push({ label: "", staged, blocks: (r && r.blocks) || [], truncated: !!(r && r.truncated) });
+			}
+			return { path: p, entry, sections };
 		} catch (err) {
-			return { path: p, staged: false, error: err.message };
+			return { path: p, entry, error: err.message };
 		}
 	}));
 	if (paneSeq !== S.diffPaneSeq || !S.diffData) return;
@@ -797,16 +850,28 @@ async function renderDiffPane() {
 	for (const r of results) {
 		const sec = document.createElement("section");
 		sec.className = "dv-file";
-		const blocks = r.blocks || [];
-		const totalPlus = blocks.reduce((n, b) => n + (b.plus || 0), 0);
-		const totalMinus = blocks.reduce((n, b) => n + (b.minus || 0), 0);
+		const entry = r.entry || {};
+		const sections = r.sections || [];
+		let totalPlus = 0;
+		let totalMinus = 0;
+		for (const sItem of sections) {
+			for (const b of sItem.blocks) {
+				totalPlus += b.plus || 0;
+				totalMinus += b.minus || 0;
+			}
+		}
+
+		let tagHtml = "";
+		if (entry.status === "??") tagHtml = '<span class="dv-tag">未跟踪</span>';
+		else if (entry.staged && entry.worktree) tagHtml = '<span class="dv-tag">部分暂存</span>';
+		else if (entry.staged) tagHtml = '<span class="dv-tag">已暂存</span>';
 
 		const head = document.createElement("div");
 		head.className = "dv-file-head";
 		head.innerHTML =
 			`<span class="dv-file-name">${escapeHtml(r.path)}</span>` +
 			`<span class="dv-stat">${fmtDiffStat(totalPlus, totalMinus)}</span>` +
-			(r.staged ? '<span class="dv-tag">已暂存</span>' : "");
+			tagHtml;
 		sec.appendChild(head);
 
 		// 统计写回左侧列表
@@ -818,25 +883,37 @@ async function renderDiffPane() {
 			e.className = "dv-empty";
 			e.textContent = `读取失败：${r.error}`;
 			sec.appendChild(e);
-		} else if (blocks.length === 0) {
-			const e = document.createElement("div");
-			e.className = "dv-empty";
-			const entry = files.find((f) => f.path === r.path) || {};
-			if (entry.status === "??") {
-				e.innerHTML = '未跟踪文件（git 尚无基线可比）。<br><span class="dv-note">在终端里 <code>git add</code> 之后即可看到内容差异。</span>';
-			} else {
-				e.textContent = r.staged ? "索引相对 HEAD 无差异。" : "工作区相对索引无差异（可能只有换行符或权限变化）。";
-			}
-			sec.appendChild(e);
 		} else {
-			for (const b of blocks) sec.appendChild(renderDiffBlock(b));
-		}
-		// 抓取上限被截断：内容是残缺的，必须明说，不能让用户以为看到了全部
-		if (r.truncated) {
-			const warn = document.createElement("div");
-			warn.className = "dv-empty dv-truncated";
-			warn.textContent = "这段 diff 超过 8MB，只显示了前面一部分。请在终端查看完整内容。";
-			sec.appendChild(warn);
+			const multi = sections.length > 1;
+			for (const sItem of sections) {
+				if (multi) {
+					const sPlus = sItem.blocks.reduce((n, b) => n + (b.plus || 0), 0);
+					const sMinus = sItem.blocks.reduce((n, b) => n + (b.minus || 0), 0);
+					const sh = document.createElement("div");
+					sh.className = "dv-subhead";
+					sh.innerHTML = `<span>${escapeHtml(sItem.label)}</span><span>${escapeHtml(fmtDiffStat(sPlus, sMinus) || "无文本差异")}</span>`;
+					sec.appendChild(sh);
+				}
+				if (sItem.blocks.length === 0) {
+					const e = document.createElement("div");
+					e.className = "dv-empty";
+					if (entry.status === "??") {
+						e.textContent = "空的新增未跟踪文件（0 字节）。";
+					} else {
+						e.textContent = sItem.staged ? "索引相对 HEAD 无差异。" : "工作区相对索引无差异（可能只有换行符或权限变化）。";
+					}
+					sec.appendChild(e);
+				} else {
+					for (const b of sItem.blocks) sec.appendChild(renderDiffBlock(b));
+				}
+				// 抓取上限被截断：内容是残缺的，必须明说，不能让用户以为看到了全部
+				if (sItem.truncated) {
+					const warn = document.createElement("div");
+					warn.className = "dv-empty dv-truncated";
+					warn.textContent = "这段 diff 超过 8MB，只显示了前面一部分。请在终端查看完整内容。";
+					sec.appendChild(warn);
+				}
+			}
 		}
 		els.dvPane.appendChild(sec);
 	}
@@ -960,7 +1037,7 @@ async function discardFile(path, staged, origPath) {
 // 深度由宿主限制（默认 4 级）；目录懒展开由折叠状态控制，不额外请求。
 // ---------------------------------------------------------------------------
 
-/** 统一的 git 状态 → 徽标（与 Diff 页保持一致的语义色）。 */
+/** 统一的 git 状态 → 徽标（与审查页保持一致的语义色）。 */
 function treeBadge(git) {
 	if (!git || !git.trim()) return null;
 	const s = git;
@@ -1003,6 +1080,63 @@ async function refreshTree() {
 			// 期间有新变化：补跑一次拿最新状态
 			refreshTree();
 		}
+	}
+}
+
+function quoteTreePath(relPath) {
+	if (!relPath) return;
+	const el = els.input;
+	el.value = (el.value.replace(/\s*$/, " ") + "@" + relPath + " ").replace(/^\s+/, "");
+	setView("chat");
+	el.focus();
+	el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function closeTreePreview() {
+	S.treePreviewPath = null;
+	S.treePreviewSeq = (S.treePreviewSeq || 0) + 1;
+	if (els.tvPreview) {
+		els.tvPreview.hidden = true;
+		els.tvPreviewPath.textContent = "";
+		els.tvPreviewBody.innerHTML = "";
+	}
+}
+
+async function previewTreeFile(relPath) {
+	if (!relPath || !S.cwd) return;
+	const seq = (S.treePreviewSeq = (S.treePreviewSeq || 0) + 1);
+	const forCwd = S.cwd;
+	S.treePreviewPath = relPath;
+	els.tvPreview.hidden = false;
+	els.tvPreviewPath.textContent = relPath;
+	els.tvPreviewBody.innerHTML = '<div class="tv-empty">正在读取文件内容…</div>';
+	try {
+		const res = await window.pi.filesRead(relPath, forCwd);
+		if (seq !== S.treePreviewSeq || S.cwd !== forCwd) return;
+		els.tvPreviewBody.innerHTML = "";
+		if (!res || res.binary) {
+			els.tvPreviewBody.innerHTML = '<div class="tv-empty">二进制文件，无法在面板内预览。</div>';
+			return;
+		}
+		if (res.truncated) {
+			const note = document.createElement("div");
+			note.className = "tv-preview-note";
+			note.textContent = "文件较大，仅显示前 512 KB。";
+			els.tvPreviewBody.appendChild(note);
+		}
+		const pre = document.createElement("pre");
+		const code = document.createElement("code");
+		const ext = relPath.split(".").pop().toLowerCase();
+		if (ext && /^[a-z0-9]+$/.test(ext)) code.className = `language-${ext}`;
+		code.textContent = res.content || "";
+		pre.appendChild(code);
+		els.tvPreviewBody.appendChild(pre);
+		if ((res.content || "").length <= 200000) {
+			try { hljs.highlightElement(code); } catch { /* 忽略高亮失败 */ }
+		}
+	} catch (err) {
+		if (seq !== S.treePreviewSeq || S.cwd !== forCwd) return;
+		els.tvPreviewBody.innerHTML = `<div class="tv-empty">读取失败：${escapeHtml(err.message)}</div>`;
 	}
 }
 
@@ -1062,28 +1196,72 @@ function treeRow(node, depth) {
 	if (node.truncated) {
 		const t = document.createElement("span");
 		t.className = "tv-trunc";
-		t.textContent = "…";
-		t.title = "超出深度限制，未展开";
+		t.textContent = node._loading ? "加载中…" : "…";
+		t.title = "点击按需展开该子目录";
 		row.appendChild(t);
 	}
 
 	if (hasKids) {
-		row.addEventListener("click", () => {
-			if (S.treeOpen.has(node.path)) S.treeOpen.delete(node.path);
-			else S.treeOpen.add(node.path);
+		row.addEventListener("click", async () => {
+			if (S.treeOpen.has(node.path)) {
+				S.treeOpen.delete(node.path);
+				renderTree();
+				return;
+			}
+			if (node.truncated && children.length === 0) {
+				if (node._loading) return;
+				const forCwd = S.cwd;
+				node._loading = true;
+				S.treeOpen.add(node.path);
+				renderTree();
+				try {
+					const sub = await window.pi.filesTree(3, forCwd, node.path);
+					if (forCwd !== S.cwd) return;
+					node.children = (sub && Array.isArray(sub.nodes)) ? sub.nodes : [];
+					node.truncated = false;
+				} catch (err) {
+					S.treeOpen.delete(node.path);
+					toast(`展开目录失败：${err.message}`, "error");
+				} finally {
+					node._loading = false;
+				}
+				renderTree();
+				return;
+			}
+			S.treeOpen.add(node.path);
 			renderTree();
 		});
 	} else if (!node.dir) {
-		// 点文件：插到输入框（与命令面板的文件行为一致）
-		row.addEventListener("click", () => {
-			const el = els.input;
-			el.value = (el.value.replace(/\s*$/, " ") + "@" + node.path + " ").replace(/^\s+/, "");
-			setView("chat");
-			el.focus();
-			el.dispatchEvent(new Event("input", { bubbles: true }));
-		});
+		// 单击文件：插到输入框（与命令面板的文件行为一致）
+		row.addEventListener("click", () => quoteTreePath(node.path));
 		row.classList.add("file");
 	}
+
+	row.addEventListener("contextmenu", (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		const items = [];
+		if (!node.dir) {
+			items.push({ label: "预览文件内容", action: () => previewTreeFile(node.path) });
+		}
+		items.push({ label: "引用到输入框 (@)", action: () => quoteTreePath(node.path) });
+		items.push({ sep: true });
+		items.push({
+			label: "打开所在文件夹",
+			action: () => window.pi.openFileDir(node.path, S.cwd).then((err) => err && toast(`打开失败：${err}`, "error")),
+		});
+		items.push({ label: "复制相对路径", action: () => copyToClipboard(node.path, "已复制相对路径") });
+		items.push({
+			label: "复制完整路径",
+			action: () => {
+				const root = (S.treeData && S.treeData.root) || S.cwd || "";
+				const sep = root.includes("\\") ? "\\" : "/";
+				const full = root ? root.replace(/[\\/]+$/, "") + sep + node.path.replace(/\//g, sep) : node.path;
+				copyToClipboard(full, "已复制完整路径");
+			},
+		});
+		openCtxMenu(e.clientX, e.clientY, items);
+	});
 
 	const wrap = document.createElement("div");
 	wrap.appendChild(row);
@@ -1092,11 +1270,11 @@ function treeRow(node, depth) {
 		kids.setAttribute("role", "group");
 		for (const c of children) kids.appendChild(treeRow(c, depth + 1));
 		wrap.appendChild(kids);
-	} else if (node.dir && S.treeOpen.has(node.path) && node.truncated) {
+	} else if (node.dir && S.treeOpen.has(node.path) && node.truncated && node._loading) {
 		const hint = document.createElement("div");
 		hint.className = "tv-empty";
 		hint.style.paddingLeft = 6 + (depth + 1) * 14 + "px";
-		hint.textContent = "（超出扫描深度，未继续展开）";
+		hint.textContent = "正在加载子目录…";
 		wrap.appendChild(hint);
 	}
 	return wrap;
@@ -1115,7 +1293,8 @@ const PAL_GROUPS = ["会话", "命令", "操作", "项目", "文件"];
 function paletteActions() {
 	const acts = [
 		{ id: "new-chat", label: "新建对话", hint: "Ctrl+N", run: () => newChat() },
-		{ id: "toggle-diff", label: S.diffView ? "返回聊天" : "Diff 审查", hint: "Ctrl+D", run: () => setDiffView(!S.diffView) },
+		{ id: "toggle-diff", label: S.diffView ? "返回聊天" : "审查", hint: "Ctrl+D", run: () => setDiffView(!S.diffView) },
+		{ id: "toggle-tree", label: els.treeView.hidden ? "文件树" : "返回聊天", hint: "Ctrl+E", run: () => setView(els.treeView.hidden ? "tree" : "chat") },
 		{ id: "model", label: "切换模型 / 思考强度", hint: "Ctrl+T", run: () => { if (!els.modelPill.disabled) { openModelMenu(); els.mmSearch.focus(); } } },
 		{ id: "settings", label: "打开设置", run: () => els.btnSettings.click() },
 		{ id: "export", label: "导出会话（HTML）", run: () => els.tmExport.click() },
@@ -1427,11 +1606,36 @@ function appendUserBubble(msg) {
  * highlight=false 用于流式中间帧：innerHTML 每帧全量重建会让 hljs 对所有代码块重复高亮，
  * 长回复+大代码块时每帧成本线性上涨导致卡顿；流式期间不高亮，text_end 定稿时一次高亮。
  */
-function renderMarkdownInto(el, text, highlight = true) {
+let lazyHljsObserver = null;
+function ensureLazyHljsObserver() {
+	if (lazyHljsObserver || typeof IntersectionObserver !== "function") return lazyHljsObserver;
+	lazyHljsObserver = new IntersectionObserver((entries, obs) => {
+		for (const entry of entries) {
+			if (!entry.isIntersecting) continue;
+			const block = entry.target;
+			obs.unobserve(block);
+			if (block.dataset.hljsDone) continue;
+			block.dataset.hljsDone = "1";
+			try { hljs.highlightElement(block); } catch { /* 忽略高亮失败 */ }
+		}
+	}, { root: els.chat, rootMargin: "320px 0px" });
+	return lazyHljsObserver;
+}
+
+/** Markdown 渲染（支持 boolean highlight 或 { highlight, lazyHighlight }）。 */
+function renderMarkdownInto(el, text, opts = true) {
+	const highlight = typeof opts === "object" ? opts.highlight !== false : opts !== false;
+	const lazyHighlight = typeof opts === "object" ? !!opts.lazyHighlight : false;
 	el.innerHTML = md(text);
 	if (!highlight) return;
+	const obs = lazyHighlight ? ensureLazyHljsObserver() : null;
 	el.querySelectorAll("pre code").forEach((block) => {
-		try { hljs.highlightElement(block); } catch { /* 忽略高亮失败 */ }
+		if (obs) {
+			obs.observe(block);
+		} else {
+			block.dataset.hljsDone = "1";
+			try { hljs.highlightElement(block); } catch { /* 忽略高亮失败 */ }
+		}
 	});
 	el.querySelectorAll("pre").forEach((pre) => {
 		if (!pre.parentNode || pre.parentNode.classList.contains("code-block")) return;
@@ -1468,7 +1672,7 @@ function makeUsageLine(usage) {
 }
 
 /** 静态渲染一条助手消息（历史重建、message_end 定稿共用）。 */
-function renderAssistantFinal(msg, { liveRoot = null } = {}) {
+function renderAssistantFinal(msg, { liveRoot = null, lazyHighlight = false } = {}) {
 	const root = liveRoot || document.createElement("div");
 	root.className = "msg-assistant";
 	root.innerHTML = "";
@@ -1488,7 +1692,7 @@ function renderAssistantFinal(msg, { liveRoot = null } = {}) {
 		} else if (block.type === "text") {
 			const t = document.createElement("div");
 			t.className = "assistant-text";
-			renderMarkdownInto(t, block.text);
+			renderMarkdownInto(t, block.text, { highlight: true, lazyHighlight });
 			root.appendChild(t);
 		} else if (block.type === "toolCall") {
 			noteTouchedFile(block.name, block.arguments);
@@ -1784,6 +1988,10 @@ function appendNotice(text, kind = "") {
 	scrollBottom();
 }
 
+function piPathMissing() {
+	return !S.piPath || S.piPath === "pi" || S.piPath === "pi.exe";
+}
+
 function appendWelcome() {
 	const el = document.createElement("div");
 	el.className = "welcome";
@@ -1796,6 +2004,20 @@ function appendWelcome() {
 	btn.innerHTML = ICON_FOLDER + "<span>选择项目文件夹</span>";
 	btn.onclick = () => els.btnPickFolder.click();
 	el.appendChild(btn);
+	if (piPathMissing()) {
+		const warn = document.createElement("div");
+		warn.className = "welcome-pi-warn";
+		const msg = document.createElement("span");
+		msg.textContent = "未检测到 pi CLI：可手动指定路径";
+		const pickBtn = document.createElement("button");
+		pickBtn.type = "button";
+		pickBtn.className = "btn sm-mini-btn";
+		pickBtn.textContent = "选择 pi…";
+		pickBtn.onclick = () => pickAndSavePiPath();
+		warn.appendChild(msg);
+		warn.appendChild(pickBtn);
+		el.appendChild(warn);
+	}
 	const kbd = document.createElement("div");
 	kbd.className = "wkbd";
 	kbd.innerHTML =
@@ -1814,7 +2036,11 @@ function renderRebuiltMessages(messages) {
 		return;
 	}
 	let lastAssistantCards = null;
-	for (const msg of messages) {
+	// 超过 12 条消息的历史对话：早期消息的代码高亮延迟到进入视口时再执行
+	const eagerStart = Math.max(0, messages.length - 12);
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i];
+		const lazyHighlight = i < eagerStart;
 		switch (msg.role) {
 			case "system":
 				break; // 系统消息不展示
@@ -1823,7 +2049,7 @@ function renderRebuiltMessages(messages) {
 				lastAssistantCards = null;
 				break;
 			case "assistant": {
-				const { cards } = renderAssistantFinal(msg);
+				const { cards } = renderAssistantFinal(msg, { lazyHighlight });
 				lastAssistantCards = cards;
 				break;
 			}
@@ -2565,7 +2791,7 @@ document.addEventListener("keydown", (e) => {
 		openModelMenu();
 		els.mmSearch.focus();
 	}
-	// Ctrl+D 切换 Diff 审查视图
+	// Ctrl+D 切换审查视图
 	if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
 		e.preventDefault();
 		setView(S.diffView ? "chat" : "diff");
@@ -2618,6 +2844,7 @@ function renderSettings() {
 		[els.setSteerMode, S.settings.steeringMode],
 		[els.setFollowMode, S.settings.followUpMode],
 		[els.setApprovalMode, S.approvalMode],
+		[els.setThemeMode, S.themeMode],
 	]) {
 		container.querySelectorAll("button[data-v]").forEach((b) => {
 			b.classList.toggle("on", b.dataset.v === cur);
@@ -2627,9 +2854,47 @@ function renderSettings() {
 	els.setAppVersion.textContent = S.appVersion || "?";
 	els.setPiPath.textContent = (S.piVersion ? `${S.piVersion} · ` : "") + (S.piPath || "未找到");
 	els.setPiPath.title = S.piPath;
+	els.btnResetPi.hidden = !S.piPathConfigured;
 	els.setSessionsDir.textContent = S.sessionsRoot;
 	els.setSessionsDir.title = S.sessionsRoot;
 	els.btnOpenSession.disabled = !S.sessionFile;
+}
+
+async function applyPiPathConfig(path) {
+	try {
+		const effective = await window.pi.setPiPath(path);
+		S.piPathConfigured = (await window.pi.getPiPathConfig().catch(() => "")) || "";
+		S.piPath = effective || "";
+		S.piVersion = "";
+		renderSettings();
+		if (!piPathMissing()) {
+			toast(path ? `已保存 pi 路径：${S.piPath}` : `已恢复自动探测：${S.piPath}`);
+			window.pi.getPiVersion()
+				.then((v) => {
+					S.piVersion = v || "";
+					checkPiVersion();
+					if (!els.settingsMenu.hidden) renderSettings();
+				})
+				.catch(() => {});
+		} else {
+			toast("未检测到可用的 pi 可执行文件", "warning");
+		}
+		if (els.chat.querySelector(".welcome")) {
+			clearChat();
+			appendWelcome();
+		}
+	} catch (err) {
+		toast(`保存 pi 路径失败：${err.message}`, "error");
+	}
+}
+
+async function pickAndSavePiPath() {
+	try {
+		const picked = await window.pi.pickPi();
+		if (picked) await applyPiPathConfig(picked);
+	} catch (err) {
+		toast(`选择 pi 失败：${err.message}`, "error");
+	}
 }
 
 async function buildSettingsMenu() {
@@ -2726,6 +2991,16 @@ els.setApprovalMode.addEventListener("click", async (e) => {
 	}
 });
 
+els.setThemeMode.addEventListener("click", (e) => {
+	const btn = e.target.closest("button[data-v]");
+	if (!btn || btn.dataset.v === S.themeMode) return;
+	localStorage.setItem("pi-theme", btn.dataset.v);
+	applyTheme(btn.dataset.v);
+});
+
+els.btnPickPi.addEventListener("click", pickAndSavePiPath);
+els.btnResetPi.addEventListener("click", () => applyPiPathConfig(""));
+
 els.btnOpenConfig.addEventListener("click", openPiConfig);
 els.btnOpenSession.addEventListener("click", openSessionDir);
 els.btnOpenLog.addEventListener("click", () => {
@@ -2817,7 +3092,7 @@ els.btnToggleSidebar.addEventListener("click", () => {
 });
 applySidebarHidden(localStorage.getItem("side-hidden") === "1");
 
-// ---- Diff 审查视图绑定 ----
+// ---- 审查视图绑定 ----
 els.btnDiffView.addEventListener("click", () => setView(S.diffView ? "chat" : "diff"));
 els.dvRefresh.addEventListener("click", () => { S.diffOpen.clear(); refreshDiff(); });
 els.dvOnlySession.addEventListener("change", () => {
@@ -2828,7 +3103,9 @@ els.dvOnlySession.checked = false;
 
 // ---- 文件树绑定 ----
 els.btnTreeView.addEventListener("click", () => setView(els.treeView.hidden ? "tree" : "chat"));
-els.tvRefresh.addEventListener("click", () => { S.treeOpen.clear(); refreshTree(); });
+els.tvRefresh.addEventListener("click", () => { S.treeOpen.clear(); closeTreePreview(); refreshTree(); });
+els.tvPreviewClose.addEventListener("click", closeTreePreview);
+els.tvPreviewQuote.addEventListener("click", () => quoteTreePath(S.treePreviewPath));
 
 const THINKING_LABELS = { off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const thinkLabel = (lv) => THINKING_LABELS[lv] || lv;
@@ -3794,14 +4071,16 @@ window.pi.onSessionEvent(({ kind, payload }) => {
 (async function boot() {
 	marked.setOptions({ gfm: true, breaks: true });
 	setConnectState("idle");
-	const [recents, piPath, homeDir, appVersion, logPath] = await Promise.all([
+	const [recents, piPath, piPathConfigured, homeDir, appVersion, logPath] = await Promise.all([
 		window.pi.getRecents(),
 		window.pi.getPiPath(),
+		window.pi.getPiPathConfig().catch(() => ""),
 		window.pi.getHomeDir(),
 		window.pi.getAppVersion().catch(() => ""),
 		window.pi.getLogPath().catch(() => ""),
 	]);
 	S.piPath = piPath || "";
+	S.piPathConfigured = piPathConfigured || "";
 	S.homeDir = homeDir || "";
 	S.appVersion = appVersion || "";
 	S.piVersion = "";
@@ -3821,7 +4100,7 @@ window.pi.onSessionEvent(({ kind, payload }) => {
 	} else {
 		appendWelcome();
 	}
-	if (!piPath || piPath === "pi" || piPath === "pi.exe") {
-		toast("未找到 pi 可执行文件，请确认 pi 已安装或在 PATH 中，或设置 PI_DESKTOP_PI_PATH", "warning", 8000);
+	if (piPathMissing()) {
+		toast("未找到 pi 可执行文件，请在左下角「设置 → pi → 选择…」指定路径", "warning", 8000);
 	}
 })();

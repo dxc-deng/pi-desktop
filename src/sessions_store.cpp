@@ -155,14 +155,22 @@ std::vector<SessionInfo> ListSessions(const std::wstring* projectCwd) {
 	return out;
 }
 
-RecentsStore::RecentsStore() {
-	file_ = AppDataDir() + L"\\pi-desktop-config.json";
+RecentsStore::RecentsStore(const std::wstring& customFile) {
+	if (!customFile.empty()) {
+		file_ = customFile;
+		const size_t sep = customFile.find_last_of(L"\\/");
+		dir_ = (sep == std::wstring::npos) ? L"" : customFile.substr(0, sep);
+		Load();
+		return;
+	}
+	dir_ = AppDataDir();
+	file_ = dir_ + L"\\pi-desktop-config.json";
 	// 迁移早期版本的配置文件（ 旧名 pi-gui-config.json）
-	std::wstring oldFile = AppDataDir() + L"\\pi-gui-config.json";
+	std::wstring oldFile = dir_ + L"\\pi-gui-config.json";
 	if (!FileExists(file_) && FileExists(oldFile)) {
 		std::string raw = ReadFileAll(oldFile);
 		if (!raw.empty()) {
-			EnsureDir(AppDataDir());
+			EnsureDir(dir_);
 			if (WriteTextFile(file_, raw)) {
 				DeleteFileW(oldFile.c_str()); // 迁移完成后移除旧文件
 			}
@@ -205,6 +213,7 @@ void RecentsStore::Load() {
 }
 
 void RecentsStore::Touch(const std::wstring& path) {
+	std::lock_guard<std::mutex> lock(mtx_);
 	std::wstring normalized = TrimTrailingSep(path);
 	recents_.erase(std::remove_if(recents_.begin(), recents_.end(),
 		[&](const auto& r) { return PathEqualsInsensitive(r.first, normalized); }), recents_.end());
@@ -214,6 +223,7 @@ void RecentsStore::Touch(const std::wstring& path) {
 }
 
 void RecentsStore::Remove(const std::wstring& path) {
+	std::lock_guard<std::mutex> lock(mtx_);
 	std::wstring normalized = TrimTrailingSep(path);
 	size_t before = recents_.size();
 	recents_.erase(std::remove_if(recents_.begin(), recents_.end(),
@@ -222,6 +232,7 @@ void RecentsStore::Remove(const std::wstring& path) {
 }
 
 bool RecentsStore::GetWindowState(int& x, int& y, int& w, int& h, bool& maximized) {
+	std::lock_guard<std::mutex> lock(mtx_);
 	if (!doc_.is_object() || !doc_.contains("window") || !doc_["window"].is_object()) return false;
 	const json& win = doc_["window"];
 	auto num = [&](const char* key) -> bool {
@@ -237,6 +248,7 @@ bool RecentsStore::GetWindowState(int& x, int& y, int& w, int& h, bool& maximize
 }
 
 void RecentsStore::SetWindowState(int x, int y, int w, int h, bool maximized) {
+	std::lock_guard<std::mutex> lock(mtx_);
 	if (!doc_.is_object()) doc_ = json::object();
 	doc_["window"] = { {"x", x}, {"y", y}, {"w", w}, {"h", h}, {"maximized", maximized} };
 	Save();
@@ -248,23 +260,40 @@ void RecentsStore::Save() {
 	for (const auto& [path, lastUsed] : recents_) {
 		doc["recents"].push_back({ {"path", WideToUtf8(path)}, {"lastUsed", lastUsed} });
 	}
-	EnsureDir(AppDataDir());
+	if (!dir_.empty()) EnsureDir(dir_);
 	WriteTextFile(file_, doc.dump(2));
 }
 
 std::string RecentsStore::GetApproval() {
+	std::lock_guard<std::mutex> lock(mtx_);
 	std::string m = (doc_.is_object() && doc_.contains("approval") && doc_["approval"].is_string())
 		? doc_["approval"].get<std::string>() : "off";
 	return (m == "writes" || m == "all") ? m : "off";
 }
 
 void RecentsStore::SetApproval(const std::string& mode) {
+	std::lock_guard<std::mutex> lock(mtx_);
 	if (!doc_.is_object()) doc_ = json::object();
 	doc_["approval"] = (mode == "writes" || mode == "all") ? mode : "off";
 	Save();
 }
 
+std::wstring RecentsStore::GetPiPath() {
+	std::lock_guard<std::mutex> lock(mtx_);
+	if (!doc_.is_object() || !doc_.contains("piPath") || !doc_["piPath"].is_string()) return {};
+	return Utf8ToWide(doc_["piPath"].get<std::string>());
+}
+
+void RecentsStore::SetPiPath(const std::wstring& path) {
+	std::lock_guard<std::mutex> lock(mtx_);
+	if (!doc_.is_object()) doc_ = json::object();
+	if (path.empty()) doc_.erase("piPath");
+	else doc_["piPath"] = WideToUtf8(path);
+	Save();
+}
+
 std::string RecentsStore::GetJson() {
+	std::lock_guard<std::mutex> lock(mtx_);
 	json arr = json::array();
 	for (const auto& [path, lastUsed] : recents_) {
 		arr.push_back({ {"path", WideToUtf8(path)}, {"lastUsed", lastUsed} });

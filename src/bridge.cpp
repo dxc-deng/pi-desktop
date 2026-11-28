@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <vector>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl.h>
@@ -77,21 +78,21 @@ std::vector<std::wstring> ListProjectFiles(const std::wstring& root) {
 	return out;
 }
 
-// 多选图片对话框 → [{name,mime,data}]
-	nlohmann::json PickImages(HWND owner) {
-	nlohmann::json out = nlohmann::json::array();
+// 多选图片对话框（UI 线程仅取路径，读盘与 Base64 编码丢给后台线程）
+std::vector<std::wstring> PickImagePaths(HWND owner) {
+	std::vector<std::wstring> paths;
 	ComPtr<IFileOpenDialog> dlg;
-	if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
+	if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return paths;
 	DWORD opts = 0;
 	dlg->GetOptions(&opts);
 	dlg->SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
 	COMDLG_FILTERSPEC filters[] = { {L"Images", L"*.png;*.jpg;*.jpeg;*.webp;*.gif"} };
 	dlg->SetFileTypes(1, filters);
 	dlg->SetTitle(L"选择图片");
-	if (FAILED(dlg->Show(owner))) return out;
+	if (FAILED(dlg->Show(owner))) return paths;
 
 	ComPtr<IShellItemArray> items;
-	if (FAILED(dlg->GetResults(&items))) return out;
+	if (FAILED(dlg->GetResults(&items))) return paths;
 	DWORD count = 0;
 	items->GetCount(&count);
 	for (DWORD i = 0; i < count; i++) {
@@ -99,9 +100,15 @@ std::vector<std::wstring> ListProjectFiles(const std::wstring& root) {
 		if (FAILED(items->GetItemAt(i, &item))) continue;
 		PWSTR path = nullptr;
 		if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) continue;
-		std::wstring wpath(path);
+		paths.emplace_back(path);
 		CoTaskMemFree(path);
+	}
+	return paths;
+}
 
+nlohmann::json EncodePickedImages(const std::vector<std::wstring>& paths) {
+	nlohmann::json out = nlohmann::json::array();
+	for (const auto& wpath : paths) {
 		std::string raw = ReadFileAll(wpath);
 		if (raw.empty() || raw.size() > 5 * 1024 * 1024) continue;
 		std::wstring lower = ToLowerW(wpath);
@@ -114,6 +121,25 @@ std::vector<std::wstring> ListProjectFiles(const std::wstring& root) {
 		std::wstring name = slash == std::wstring::npos ? wpath : wpath.substr(slash + 1);
 		out.push_back({ {"name", WideToUtf8(name)}, {"mime", mime}, {"data", Base64Encode(raw)} });
 	}
+	return out;
+}
+
+std::wstring PickPiExecutable(HWND owner) {
+	ComPtr<IFileOpenDialog> dlg;
+	if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+	DWORD opts = 0;
+	dlg->GetOptions(&opts);
+	dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+	COMDLG_FILTERSPEC filters[] = { { L"pi 可执行文件", L"*.exe;*.cmd" }, { L"所有文件", L"*.*" } };
+	dlg->SetFileTypes(2, filters);
+	dlg->SetTitle(L"选择 pi 可执行文件（pi.exe 或 pi.cmd）");
+	if (FAILED(dlg->Show(owner))) return {};
+	ComPtr<IShellItem> item;
+	if (FAILED(dlg->GetResult(&item))) return {};
+	PWSTR path = nullptr;
+	if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return {};
+	std::wstring out(path);
+	CoTaskMemFree(path);
 	return out;
 }
 
@@ -287,7 +313,7 @@ void GitWorkerLoop(AppState* app) {
 			try {
 				if (job.method == "app:pi-version") {
 					// 前端是 fire-and-forget 调的，这里算完再回，UI 线程全程不阻塞
-					data = GetPiVersion(ResolvePiPath());
+					data = GetPiVersion(ResolvePiPath(app->recents.GetPiPath()));
 					SetCachedPiVersion(data.get<std::string>());
 				} else if (job.method == "git:status") {
 					const std::string root = GitRepoRoot(job.cwd);
@@ -370,7 +396,7 @@ void GitWorkerLoop(AppState* app) {
 					}
 					int maxDepth = 4;
 					try { maxDepth = std::stoi(job.path); } catch (...) { /* 用默认值 */ }
-					auto tree = BuildFileTree(job.cwd, maxDepth, statusMap);
+					auto tree = BuildFileTree(job.cwd, maxDepth, statusMap, job.origPath);
 					json nodes = json::array();
 					std::function<void(const std::vector<FileTreeNode>&, json&)> emit =
 						[&](const std::vector<FileTreeNode>& list, json& out) {
@@ -392,7 +418,25 @@ void GitWorkerLoop(AppState* app) {
 					emit(tree, nodes);
 					data["isRepo"] = isRepo;
 					data["root"] = WideToUtf8(TrimTrailingSep(job.cwd));
+					if (!job.origPath.empty()) data["relDir"] = job.origPath;
 					data["nodes"] = std::move(nodes);
+				} else if (job.method == "files:read") {
+					std::wstring full;
+					if (!ResolveSafeChildPath(job.cwd, job.path, full, error)) {
+						// error 已由 ResolveSafeChildPath 填充
+					} else if (!FileExists(full)) {
+						error = "文件不存在或不是普通文件";
+					} else {
+						constexpr size_t kMaxPreviewBytes = 512 * 1024;
+						std::string raw = ReadFilePrefix(full, kMaxPreviewBytes + 1);
+						bool truncated = raw.size() > kMaxPreviewBytes;
+						if (truncated) raw.resize(kMaxPreviewBytes);
+						bool binary = IsBinaryBytes(raw);
+						data["path"] = job.path;
+						data["binary"] = binary;
+						data["truncated"] = truncated;
+						data["content"] = binary ? std::string("") : ToValidUtf8(raw);
+					}
 				} else {
 					error = "未知 git 方法: " + job.method;
 				}
@@ -409,6 +453,107 @@ void GitWorkerLoop(AppState* app) {
 				LogLine(std::string("git worker: reply dump failed: ") + e.what());
 			} catch (...) {
 				LogLine("git worker: reply dump failed (unknown)");
+			}
+		}
+	}
+}
+
+// ---- 生命周期与重 I/O 后台任务（避免在 UI 线程同步阻塞） ----
+void LifecycleWorkerLoop(AppState* app) {
+	HWND hwnd = app->hwnd;
+	std::vector<LifecycleJob> batch;
+	for (;;) {
+		{
+			std::unique_lock<std::mutex> lock(app->lifecycleMtx_);
+			app->lifecycleCv_.wait(lock, [app] { return app->lifecycleShutdown_ || !app->lifecyclePending_.empty(); });
+			if (app->lifecycleShutdown_) return;
+			batch.clear();
+			batch.swap(app->lifecyclePending_);
+		}
+		for (const auto& job : batch) {
+			json data;
+			std::string error;
+			try {
+				if (job.method == "session:start") {
+					app->session.stop();
+					app->sessionActive = false;
+
+					std::vector<std::wstring> extra;
+					if (!job.sessionPath.empty()) {
+						extra.push_back(L"--session");
+						extra.push_back(job.sessionPath);
+					} else {
+						extra.push_back(L"--continue");
+					}
+					std::vector<std::pair<std::wstring, std::wstring>> extraEnv;
+					if (job.approval != "off") {
+						if (FileExists(job.extPath)) {
+							extra.push_back(L"--extension");
+							extra.push_back(job.extPath);
+						}
+						extraEnv.emplace_back(L"PI_DESKTOP_APPROVAL", Utf8ToWide(job.approval));
+					}
+					std::string err;
+					bool ok = app->session.start(job.piPath, job.cwd, extra,
+						[hwnd](const std::string& rawLine) {
+							json ev;
+							ev["kind"] = "event";
+							json rec = json::parse(rawLine, nullptr, false);
+							ev["payload"] = rec.is_discarded() ? json(nullptr) : rec;
+							PostPiEvent(hwnd, ev);
+						},
+						[hwnd](int code, const std::string& stderrTail) {
+							json ev;
+							ev["kind"] = "exit";
+							ev["payload"]["code"] = code;
+							ev["payload"]["signal"] = nullptr;
+							ev["payload"]["stderrTail"] = stderrTail;
+							PostPiEvent(hwnd, ev);
+						},
+						&err, extraEnv);
+					if (!ok) {
+						json ev;
+						ev["kind"] = "spawn-error";
+						ev["payload"]["message"] = err;
+						PostPiEvent(hwnd, ev);
+						error = err.empty() ? "启动 pi 失败" : err;
+					} else {
+						app->sessionActive = true;
+						data = { {"piPath", WideToUtf8(job.piPath)} };
+					}
+				} else if (job.method == "session:stop") {
+					app->session.stop();
+					app->sessionActive = false;
+					data = true;
+				} else if (job.method == "files:watch") {
+					if (!job.watchOn) {
+						app->watcher.stop();
+						data = false;
+					} else {
+						data = app->watcher.start(job.cwd, [hwnd]() {
+							json ev;
+							ev["kind"] = "files-changed";
+							ev["payload"]["root"] = "";
+							PostPiEvent(hwnd, ev);
+						});
+					}
+				} else if (job.method == "dialog:pick-images") {
+					data = EncodePickedImages(job.imagePaths);
+				} else {
+					error = "未知生命周期方法: " + job.method;
+				}
+			} catch (const std::exception& e) {
+				error = std::string("后台任务异常: ") + e.what();
+			} catch (...) {
+				error = "后台任务未知异常";
+			}
+			try {
+				PostOwnedString(hwnd, WM_APP_BRIDGE_REPLY,
+					MakeReply(job.jsId, error.empty(), error.empty() ? data : json(nullptr), error).dump());
+			} catch (const std::exception& e) {
+				LogLine(std::string("lifecycle worker: reply dump failed: ") + e.what());
+			} catch (...) {
+				LogLine("lifecycle worker: reply dump failed (unknown)");
 			}
 		}
 	}
@@ -444,6 +589,20 @@ void AppState::StopGitWorker() {
 	if (gitWorker_.joinable()) gitWorker_.join();
 }
 
+void AppState::EnsureLifecycleWorker() {
+	std::lock_guard<std::mutex> lock(lifecycleMtx_);
+	if (!lifecycleWorker_.joinable()) lifecycleWorker_ = std::thread(LifecycleWorkerLoop, this);
+}
+
+void AppState::StopLifecycleWorker() {
+	{
+		std::lock_guard<std::mutex> lock(lifecycleMtx_);
+		lifecycleShutdown_ = true;
+	}
+	lifecycleCv_.notify_all();
+	if (lifecycleWorker_.joinable()) lifecycleWorker_.join();
+}
+
 void PostJsonToWeb(AppState& app, const std::string& jsonStr) {
 	PostJsonToWeb(app, Utf8ToWide(jsonStr));
 }
@@ -475,69 +634,38 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 	if (method == "session:start") {
 		std::wstring cwd = Utf8ToWide(JsonStr(params, "cwd"));
 		std::wstring sessionPath = Utf8ToWide(JsonStr(params, "sessionPath"));
-		app.session.stop();
 		app.sessionActive = false;
 		app.sessionCwd = cwd;
 		app.sessionPath = sessionPath;
 
-		std::vector<std::wstring> extra;
-		if (!sessionPath.empty()) {
-			extra.push_back(L"--session");
-			extra.push_back(sessionPath);
-		} else {
-			// 未指定会话时继续该项目最近的会话（无历史则自然新建）
-			extra.push_back(L"--continue");
+		LifecycleJob job;
+		job.jsId = jsId;
+		job.method = "session:start";
+		job.cwd = std::move(cwd);
+		job.sessionPath = std::move(sessionPath);
+		job.piPath = ResolvePiPath(app.recents.GetPiPath());
+		job.approval = app.recents.GetApproval();
+		job.extPath = ResourcesDir() + L"\\pi-approval-extension.js";
+		app.EnsureLifecycleWorker();
+		{
+			std::lock_guard<std::mutex> lock(app.lifecycleMtx_);
+			app.lifecyclePending_.push_back(std::move(job));
 		}
-		// 工具审批： 模式开启时注入 pi 扩展（ 环境变量告知模式）
-		std::vector<std::pair<std::wstring, std::wstring>> extraEnv;
-		std::string approval = app.recents.GetApproval();
-		if (approval != "off") {
-			std::wstring extPath = ResourcesDir() + L"\\pi-approval-extension.js";
-			if (FileExists(extPath)) {
-				extra.push_back(L"--extension");
-				extra.push_back(extPath);
-			}
-			extraEnv.emplace_back(L"PI_DESKTOP_APPROVAL", Utf8ToWide(approval));
-		}
-		std::wstring piPath = ResolvePiPath();
-		HWND hwnd = app.hwnd;
-		std::string err;
-		bool ok = app.session.start(piPath, cwd, extra,
-			// 事件： 行原文 → UI 线程
-			[hwnd](const std::string& rawLine) {
-				json ev;
-				ev["kind"] = "event";
-				json rec = json::parse(rawLine, nullptr, false);
-				ev["payload"] = rec.is_discarded() ? json(nullptr) : rec;
-				PostPiEvent(hwnd, ev);
-			},
-			// 退出： 构造 {kind:"exit",payload:{...}}
-			[hwnd](int code, const std::string& stderrTail) {
-				json ev;
-				ev["kind"] = "exit";
-				ev["payload"]["code"] = code;
-				ev["payload"]["signal"] = nullptr;
-				ev["payload"]["stderrTail"] = stderrTail;
-				PostPiEvent(hwnd, ev);
-			},
-			&err, extraEnv);
-		if (!ok) {
-			json ev;
-			ev["kind"] = "spawn-error";
-			ev["payload"]["message"] = err;
-			PostPiEvent(app.hwnd, ev);
-			Reply(app, jsId, false, nullptr, err);
-			return;
-		}
-		app.sessionActive = true;
-		Reply(app, jsId, true, { {"piPath", WideToUtf8(piPath)} }, "");
+		app.lifecycleCv_.notify_all();
 		return;
 	}
 
 	if (method == "session:stop") {
-		app.session.stop();
 		app.sessionActive = false;
-		Reply(app, jsId, true, true, "");
+		LifecycleJob job;
+		job.jsId = jsId;
+		job.method = "session:stop";
+		app.EnsureLifecycleWorker();
+		{
+			std::lock_guard<std::mutex> lock(app.lifecycleMtx_);
+			app.lifecyclePending_.push_back(std::move(job));
+		}
+		app.lifecycleCv_.notify_all();
 		return;
 	}
 
@@ -613,8 +741,45 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 		return;
 	}
 
+	if (method == "config:get-pi-path") {
+		Reply(app, jsId, true, WideToUtf8(app.recents.GetPiPath()), "");
+		return;
+	}
+
+	if (method == "config:set-pi-path") {
+		std::wstring wpath = Utf8ToWide(JsonStr(params, "path"));
+		if (!wpath.empty() && !FileExists(wpath)) {
+			Reply(app, jsId, false, nullptr, "指定的可执行文件不存在");
+			return;
+		}
+		app.recents.SetPiPath(wpath);
+		SetCachedPiVersion("");
+		Reply(app, jsId, true, WideToUtf8(ResolvePiPath(wpath)), "");
+		return;
+	}
+
+	if (method == "dialog:pick-pi") {
+		std::wstring path = PickPiExecutable(app.hwnd);
+		Reply(app, jsId, true, path.empty() ? json(nullptr) : json(WideToUtf8(path)), "");
+		return;
+	}
+
 	if (method == "dialog:pick-images") {
-		Reply(app, jsId, true, PickImages(app.hwnd), "");
+		auto paths = PickImagePaths(app.hwnd);
+		if (paths.empty()) {
+			Reply(app, jsId, true, json::array(), "");
+			return;
+		}
+		LifecycleJob job;
+		job.jsId = jsId;
+		job.method = "dialog:pick-images";
+		job.imagePaths = std::move(paths);
+		app.EnsureLifecycleWorker();
+		{
+			std::lock_guard<std::mutex> lock(app.lifecycleMtx_);
+			app.lifecyclePending_.push_back(std::move(job));
+		}
+		app.lifecycleCv_.notify_all();
 		return;
 	}
 
@@ -705,6 +870,28 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 		job.method = "files:tree";
 		job.cwd = treeCwd;
 		job.path = std::to_string(maxDepth);
+		job.origPath = JsonStr(params, "relDir");
+		app.EnsureGitWorker();
+		{
+			std::lock_guard<std::mutex> lock(app.gitMtx_);
+			app.gitPending_.push_back(std::move(job));
+		}
+		app.gitCv_.notify_all();
+		return;
+	}
+
+	if (method == "files:read") {
+		std::wstring readCwd = Utf8ToWide(JsonStr(params, "cwd"));
+		if (readCwd.empty()) readCwd = app.sessionCwd;
+		if (readCwd.empty()) {
+			Reply(app, jsId, false, nullptr, "尚未选择项目目录");
+			return;
+		}
+		GitJob job;
+		job.jsId = jsId;
+		job.method = "files:read";
+		job.cwd = readCwd;
+		job.path = JsonStr(params, "path");
 		app.EnsureGitWorker();
 		{
 			std::lock_guard<std::mutex> lock(app.gitMtx_);
@@ -717,26 +904,26 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 	if (method == "files:watch") {
 		auto onIt = params.find("on");
 		const bool on = onIt != params.end() && onIt->is_boolean() && onIt->get<bool>();
-		if (!on) {
-			app.watcher.stop();
-			Reply(app, jsId, true, false, "");
-			return;
+		std::wstring watchCwd;
+		if (on) {
+			watchCwd = Utf8ToWide(JsonStr(params, "cwd"));
+			if (watchCwd.empty()) watchCwd = app.sessionCwd;
+			if (watchCwd.empty()) {
+				Reply(app, jsId, false, nullptr, "尚未选择项目目录");
+				return;
+			}
 		}
-		std::wstring watchCwd = Utf8ToWide(JsonStr(params, "cwd"));
-		if (watchCwd.empty()) watchCwd = app.sessionCwd;
-		if (watchCwd.empty()) {
-			Reply(app, jsId, false, nullptr, "尚未选择项目目录");
-			return;
+		LifecycleJob job;
+		job.jsId = jsId;
+		job.method = "files:watch";
+		job.watchOn = on;
+		job.cwd = std::move(watchCwd);
+		app.EnsureLifecycleWorker();
+		{
+			std::lock_guard<std::mutex> lock(app.lifecycleMtx_);
+			app.lifecyclePending_.push_back(std::move(job));
 		}
-		HWND hwnd = app.hwnd;
-		bool ok = app.watcher.start(watchCwd, [hwnd]() {
-			// 监听线程里只投递一个轻量通知，前端自己决定要不要重扫
-			json ev;
-			ev["kind"] = "files-changed";
-			ev["payload"]["root"] = ""; // 前端不依赖此字段，留空保持结构一致
-			PostPiEvent(hwnd, ev);
-		});
-		Reply(app, jsId, true, ok, "");
+		app.lifecycleCv_.notify_all();
 		return;
 	}
 
@@ -779,7 +966,7 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 	}
 
 	if (method == "app:get-pi-path") {
-		Reply(app, jsId, true, WideToUtf8(ResolvePiPath()), "");
+		Reply(app, jsId, true, WideToUtf8(ResolvePiPath(app.recents.GetPiPath())), "");
 		return;
 	}
 
@@ -835,6 +1022,26 @@ void BridgeHandleMessage(AppState& app, const std::string& messageJson) {
 		std::wstring target = Utf8ToWide(JsonStr(params, "path"));
 		bool ok = !target.empty() && DirExists(target) && ShellOpen(target);
 		Reply(app, jsId, true, ok ? std::string("") : "打开失败（目录不存在）", "");
+		return;
+	}
+
+	if (method == "app:open-file-dir") {
+		std::wstring targetCwd = Utf8ToWide(JsonStr(params, "cwd"));
+		if (targetCwd.empty()) targetCwd = app.sessionCwd;
+		std::wstring full;
+		std::string err;
+		if (targetCwd.empty() || !ResolveSafeChildPath(targetCwd, JsonStr(params, "path"), full, err)) {
+			Reply(app, jsId, true, err.empty() ? "无效路径" : err, "");
+			return;
+		}
+		if (!FileExists(full) && !DirExists(full)) {
+			Reply(app, jsId, true, std::string("文件或目录不存在"), "");
+			return;
+		}
+		std::wstring args = L"/select,\"" + full + L"\"";
+		HINSTANCE r = ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+		bool ok = (INT_PTR)r > 32;
+		Reply(app, jsId, true, ok ? std::string("") : "打开资源管理器失败", "");
 		return;
 	}
 

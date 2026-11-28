@@ -20,9 +20,10 @@
   - 模型与思考强度快速切换面板（`Ctrl+T`）。
   - 流式过程中支持「插话（`steer`）」/「完成后发送（`followUp`）」队列模式，以及随时中止与上下文压缩设置。
   - 底部状态栏实时显示上下文占比环形图、累计 Token 与缓存命中率（`CH`）。
-- **内置文件树与 Git Diff 审查**：
-  - **文件树视图（`Ctrl+E`）**：展示项目目录结构与 Git 状态徽标，并基于 Windows 原生 `ReadDirectoryChangesW` 自动监听变更并防抖刷新。
-  - **Diff 审查视图（`Ctrl+D`）**：查看分支与改动文件列表，支持「只看本会话」、查看 Diff 以及丢弃单个文件改动。
+- **内置文件树与 Git 审查**：
+  - **文件树视图（`Ctrl+E`）**：支持多层目录按需展开、`ReadDirectoryChangesW` 实时目录监听、右键菜单（预览文件内容 / `@` 引用 / 打开所在文件夹 / 复制路径）与只读代码预览面板。
+  - **审查视图（`Ctrl+D`）**：查看分支与改动文件列表，支持「只看本会话」、未跟踪（`??`）与部分暂存（`MM`/`AM`）双状态改动预览，以及丢弃单个文件改动。
+- **外观与本地路径设置**：支持浅色 / 深色 / 跟随系统主题切换，并在设置面板支持直接浏览并指定 `pi` 可执行文件路径。
 - **全局命令面板（`Ctrl+K`）**：统一模糊检索会话、斜杠命令、内置操作、最近项目与 `@` 文件。
 - **扩展 UI 子协议支持**：支持来自 `pi` 扩展的 `select` / `confirm` / `input` / `editor` 模态交互、状态栏与编辑器上下扩展挂件，以及可选工具审批扩展接口。
 
@@ -32,8 +33,8 @@
 
 - **操作系统**：Windows 10 / Windows 11（64 位）
 - **WebView2 Runtime**：Microsoft Edge WebView2 Runtime（Windows 11 通常自带；Windows 10 若未安装可从微软官网获取常青版运行时）
-- **`pi` CLI**：建议 `>= 1.6.0`，确保 `pi.exe`（或 npm 安装的 `pi.cmd`）位于系统 `PATH` 中，或通过环境变量 `PI_DESKTOP_PI_PATH` 指定可执行路径
-- **`git`**（可选）：需在 `PATH` 中，用于文件树 Git 状态徽标与 Diff 审查页
+- **`pi` CLI**：建议 `>= 1.6.0`，可在系统 `PATH` 中、`PI_DESKTOP_PI_PATH` 环境变量指定，或在应用设置面板手动选择 `pi.exe` / `pi.cmd`
+- **`git`**（可选）：需在 `PATH` 中，用于文件树 Git 状态徽标与审查页
 
 ---
 
@@ -61,7 +62,13 @@ cmake --preset ninja-debug
 cmake --build --preset ninja-debug
 ```
 
-构建完成后，输出位于 `build/ninja-release/`（或 `build/ninja-debug/`），包含 `pi-desktop.exe` 与自动复制好的 `web/` 目录，直接运行 `pi-desktop.exe` 即可。
+构建完成后，输出位于 `build/ninja-release/`（或 `build/ninja-debug/`），包含 `pi-desktop.exe` 与自动复制好的 `web/`、`resources/` 目录，直接运行 `pi-desktop.exe` 即可。
+
+### 运行单元测试
+
+```powershell
+ctest --test-dir build/ninja-release --output-on-failure
+```
 
 ### 方式二：生成 Visual Studio 工程
 
@@ -83,7 +90,7 @@ cmake --build --preset vs2026-release
 | `Ctrl+T` | 打开模型与思考强度面板（`↑↓` 选模型，`←→` 调思考强度） |
 | `Ctrl+K` | 打开全局命令面板（`Tab` 切换分组） |
 | `Ctrl+E` | 切换项目文件树视图 |
-| `Ctrl+D` | 切换 Git Diff 审查视图 |
+| `Ctrl+D` | 切换 Git 审查视图 |
 | `@` / `/` | 触发项目文件引用 / 斜杠命令补全 |
 
 ---
@@ -112,6 +119,8 @@ pi-desktop/
 │   ├── CONTRIBUTING.md     # 贡献指南
 │   ├── THIRD_PARTY_NOTICES.md # 第三方组件许可声明
 │   └── TODO.md             # 后续演进待办清单
+├── installer/              # Windows NSIS 安装包脚本
+│   └── pi-desktop.nsi
 ├── resources/              # 可选运行时资源（工具审批扩展等）
 ├── src/                    # Win32 宿主与 WebView2 桥接层（C++17）
 │   ├── main.cpp            # 无边框窗口、DPI、WebView2 初始化与消息循环
@@ -124,6 +133,7 @@ pi-desktop/
 │   ├── git_util.cpp/.h     # Git status / diff / discard 安全封装
 │   ├── util.cpp/.h         # UTF-8 转换、子进程捕获与路径工具
 │   └── app.rc              # 图标与版本信息资源
+├── tests/                  # CTest 单元测试与审批扩展测试
 ├── third_party/            # 内置 C++ 依赖（nlohmann/json、WebView2 SDK）
 ├── web/                    # WebView2 前端界面（HTML / CSS / JS 与 vendor 库）
 ├── CMakeLists.txt

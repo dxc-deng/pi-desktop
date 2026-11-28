@@ -216,6 +216,50 @@ GitDiffResult GitDiff(const std::wstring& cwd, const std::string& path, bool sta
 	}
 	flush();
 	result.truncated = r.truncated;
+
+	// 未跟踪文件 (??)：git diff 没有基线可比，直接读取文本按全新增行生成预览
+	if (result.blocks.empty() && !result.truncated && !staged && !path.empty()) {
+		std::wstring rootW = Utf8ToWide(root);
+		std::string err;
+		std::wstring fullPath;
+		auto st = RunGitAtRoot(rootW, L"--literal-pathspecs status --porcelain=v1 -z --untracked-files=all -- \"" + Utf8ToWide(path) + L"\"");
+		if (st.ok && st.exitCode == 0 && st.out.size() >= 2 && st.out.substr(0, 2) == "??" &&
+			ResolveSafeChildPath(rootW, path, fullPath, err) && FileExists(fullPath)) {
+			constexpr size_t kUntrackedCap = 512 * 1024;
+			std::string raw = ReadFilePrefix(fullPath, kUntrackedCap + 1);
+			if (raw.size() > kUntrackedCap) {
+				result.truncated = true;
+				raw.resize(kUntrackedCap);
+			}
+			GitDiffBlock b;
+			b.path = path;
+			b.header = "diff --git a/" + path + " b/" + path;
+			if (IsBinaryBytes(raw)) {
+				b.binary = true;
+			} else if (raw.empty()) {
+				b.body = "@@ -0,0 +0,0 @@\n";
+			} else {
+				std::string text = ToValidUtf8(raw);
+				std::vector<std::string> lines;
+				size_t lp = 0;
+				while (lp < text.size()) {
+					size_t le = text.find('\n', lp);
+					if (le == std::string::npos) le = text.size();
+					std::string ln = text.substr(lp, le - lp);
+					if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+					lines.push_back(std::move(ln));
+					if (le == text.size()) break;
+					lp = le + 1;
+				}
+				b.body = "@@ -0,0 +1," + std::to_string(lines.size()) + " @@\n";
+				for (const auto& ln : lines) {
+					b.body += "+" + ln + "\n";
+				}
+				b.plus = (int)lines.size();
+			}
+			result.blocks.push_back(std::move(b));
+		}
+	}
 	return result;
 }
 
@@ -227,45 +271,8 @@ std::wstring ToWinSep(std::wstring s) {
 }
 
 bool GitPathIsSafe(const std::wstring& repoRoot, const std::string& relPath, std::string& error) {
-	if (relPath.empty()) { error = "路径为空"; return false; }
-	// 拒绝绝对路径与盘符
-	if (relPath.find(':') != std::string::npos || relPath[0] == '/' || relPath[0] == '\\') {
-		error = "只接受仓库内的相对路径";
-		return false;
-	}
-	std::wstring rel = ToWinSep(Utf8ToWide(relPath));
-
-	// 归一化后必须仍在仓库根内（挡住 ../ 穿越）
-	std::wstring root = TrimTrailingSep(ToWinSep(repoRoot));
-	std::wstring full(32768, L'\0');
-	std::wstring joined = root + L"\\" + rel;
-	DWORD n = GetFullPathNameW(joined.c_str(), (DWORD)full.size(), full.data(), nullptr);
-	if (n == 0 || n >= full.size()) { error = "路径无效"; return false; }
-	full.resize(n);
-	full = ToWinSep(full);
-	if (full.size() <= root.size() ||
-		_wcsnicmp(full.c_str(), root.c_str(), root.size()) != 0 ||
-		full[root.size()] != L'\\') {
-		error = "路径超出仓库范围";
-		return false;
-	}
-
-	// 拒绝 .git 内部（任何一段是 .git 都算）
-	std::wstring relPart = full.substr(root.size() + 1);
-	if (relPart.rfind(L".git\\", 0) == 0 || relPart == L".git") {
-		error = "不能操作 .git 目录";
-		return false;
-	}
-
-	// 拒绝符号链接/子模块（reparse point）
-	WIN32_FILE_ATTRIBUTE_DATA fad{};
-	if (GetFileAttributesExW(full.c_str(), GetFileExInfoStandard, &fad)) {
-		if (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-			error = "不支持符号链接或子模块";
-			return false;
-		}
-	}
-	return true;
+	std::wstring dummy;
+	return ResolveSafeChildPath(repoRoot, relPath, dummy, error);
 }
 
 std::string GitDiscard(const std::wstring& cwd, const std::string& path, bool staged,

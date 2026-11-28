@@ -14,8 +14,9 @@
 +---------------------------------v---------------------------------+
 |  Win32 Host (src/main.cpp + src/bridge.cpp + bridge_contract.h)   |
 |  - UI 线程消息循环 / frameless DWM / 原生文件对话框               |
+|  - LifecycleWorkerLoop (session 启停 / watch / 图片 Base64 编码)  |
 |  - SessionsWorkerLoop (会话目录扫描)                              |
-|  - GitWorkerLoop (git status/diff/discard, files:tree, files:list)|
+|  - GitWorkerLoop (git status/diff/discard, files:tree/read/list)  |
 |  - FileWatcher (ReadDirectoryChangesW + 300ms 防抖)               |
 +---------------------------------+---------------------------------+
                                   | stdin / stdout / stderr (JSONL)
@@ -40,8 +41,9 @@
 ### 2. IPC 契约与异步调度（`src/bridge_contract.h`、`src/bridge.cpp`）
 - **单一契约源**：`bridge_contract.h` 集中定义所有前端可调用方法与参数类型/必填约束，分发前统一调用 `ipc::Validate()` 校验。
 - **跨线程队列分离**：
+  - `LifecycleWorkerLoop`：后台串行处理 `session:start`、`session:stop`、`files:watch` 以及选图后的文件读取与 Base64 编码，避免 UI 线程阻塞；配合 `AppState::sessionActive` 原子状态保证并发安全。
   - `SessionsWorkerLoop`：后台批量扫描会话文件前缀，避免阻塞 UI 线程。
-  - `GitWorkerLoop`：独立处理 `git:*`、`files:tree`、`files:list` 与 `app:pi-version`，确保轻量 Git 查询不排在大量会话扫描之后。
+  - `GitWorkerLoop`：独立处理 `git:*`、`files:tree`（含 `relDir` 按需展开）、`files:read`、`files:list` 与 `app:pi-version`，确保轻量文件与 Git 查询不排在大量会话扫描之后。
   - 工作线程与读取线程一律通过 `PostMessageW`（`WM_APP_PI_EVENT`、`WM_APP_BRIDGE_REPLY`）向 UI 线程投递堆分配字符串。
 
 ### 3. `pi --mode rpc` 子进程管理（`src/pi_session.cpp`）
@@ -54,7 +56,7 @@
 
 ### 4. Git 与文件系统安全（`src/git_util.cpp`、`src/file_tree.cpp`、`src/file_watch.cpp`）
 - **固定 Git 参数**：所有 Git 调用显式注入 `-c core.quotepath=false`、`-c color.ui=false`、`-c diff.noprefix=false`、`-c core.pager=cat` 与 `--no-pager`，避免受用户全局 `.gitconfig` 影响。
-- **路径安全检查**：`GitPathIsSafe()` 归一化路径并验证必须位于仓库根内，显式拒绝 `../` 越界、`.git/` 目录及符号链接/子模块（`FILE_ATTRIBUTE_REPARSE_POINT`）。
+- **路径安全检查**：`ResolveSafeChildPath()` 与 `GitPathIsSafe()` 归一化路径并验证必须位于项目/仓库根内，显式拒绝 `../` 越界、`.git/` 目录及符号链接/子模块（`FILE_ATTRIBUTE_REPARSE_POINT`）。
 - **目录监听**：`FileWatcher` 使用重叠 I/O 调用 `ReadDirectoryChangesW` 监听项目目录树，跳过 `.git`、`node_modules`、`build` 等构建/依赖目录变化，并在 300ms 防抖后通知前端重扫。
 
 ### 5. 前端桥接与增量渲染（`web/pi-shim.js`、`web/renderer.js`）

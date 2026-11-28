@@ -35,10 +35,15 @@ bool WriteTextFile(const std::wstring& path, const std::string& text);
 std::wstring PiSessionsRoot();
 // 应用数据目录： %APPDATA%\pi Desktop
 std::wstring AppDataDir();
-// 解析 pi.exe： PI_DESKTOP_PI_PATH > PATH 查找
-std::wstring ResolvePiPath();
+// 解析 pi 可执行文件： PI_DESKTOP_PI_PATH > 配置指定路径 > PATH 查找
+std::wstring ResolvePiPath(const std::wstring& configuredPath = L"");
 // 构造可执行命令行（.cmd/.bat 自动通过 cmd.exe /d /c 启动）
 std::wstring FormatExecutableCommand(const std::wstring& exePath, const std::wstring& args);
+// 判断字节缓冲区是否包含 NUL（疑似二进制文件）
+bool IsBinaryBytes(const std::string& data);
+// 校验相对路径安全落在 root 目录内（拒绝盘符/绝对路径/..穿越/.git/符号链接）
+bool ResolveSafeChildPath(const std::wstring& root, const std::string& relPath,
+	std::wstring& fullOut, std::string& error);
 // 系统 shell 打开路径/文件
 bool ShellOpen(const std::wstring& path);
 

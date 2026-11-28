@@ -54,11 +54,14 @@ inline const MethodSpec* FindMethod(const std::string& name) {
 	static const ParamSpec kAppOpenPath[] = { {"path", ParamType::String, true} };
 	static const ParamSpec kAppOpenExternal[] = { {"url", ParamType::String, true} };
 	static const ParamSpec kSetApproval[] = { {"mode", ParamType::String, true} };
+	static const ParamSpec kSetPiPath[] = { {"path", ParamType::String, false} };
 	static const ParamSpec kWindowControl[] = { {"action", ParamType::String, true} };
 	static const ParamSpec kGitDiff[] = { {"file", ParamType::String, false}, {"staged", ParamType::Boolean, false} };
 	static const ParamSpec kGitDiscard[] = { {"file", ParamType::String, true}, {"staged", ParamType::Boolean, false}, {"origPath", ParamType::String, false} };
-	static const ParamSpec kFilesTree[] = { {"maxDepth", ParamType::Number, false}, {"cwd", ParamType::String, false} };
+	static const ParamSpec kFilesTree[] = { {"maxDepth", ParamType::Number, false}, {"cwd", ParamType::String, false}, {"relDir", ParamType::String, false} };
+	static const ParamSpec kFilesRead[] = { {"path", ParamType::String, true}, {"cwd", ParamType::String, false} };
 	static const ParamSpec kFilesWatch[] = { {"on", ParamType::Boolean, true}, {"cwd", ParamType::String, false} };
+	static const ParamSpec kAppOpenFileDir[] = { {"path", ParamType::String, true}, {"cwd", ParamType::String, false} };
 
 	static const MethodSpec kMethods[] = {
 		{ "session:start", kSessionStart, std::size(kSessionStart) },
@@ -69,6 +72,7 @@ inline const MethodSpec* FindMethod(const std::string& name) {
 		{ "dialog:pick-folder", nullptr, 0 },
 		{ "dialog:pick-images", nullptr, 0 },
 		{ "dialog:pick-export", kDialogPickExport, std::size(kDialogPickExport) },
+		{ "dialog:pick-pi", nullptr, 0 },
 		{ "sessions:list", kSessionsList, std::size(kSessionsList) },
 		{ "sessions:delete", kSessionsDelete, std::size(kSessionsDelete) },
 		{ "files:list", nullptr, 0 },
@@ -83,16 +87,20 @@ inline const MethodSpec* FindMethod(const std::string& name) {
 		{ "app:log-path", nullptr, 0 },
 		{ "app:open-log", nullptr, 0 },
 		{ "app:open-path", kAppOpenPath, std::size(kAppOpenPath) },
+		{ "app:open-file-dir", kAppOpenFileDir, std::size(kAppOpenFileDir) },
 		{ "app:open-external", kAppOpenExternal, std::size(kAppOpenExternal) },
 		{ "app:open-pi-config", nullptr, 0 },
 		{ "config:get-approval", nullptr, 0 },
 		{ "config:set-approval", kSetApproval, std::size(kSetApproval) },
+		{ "config:get-pi-path", nullptr, 0 },
+		{ "config:set-pi-path", kSetPiPath, std::size(kSetPiPath) },
 		{ "window:control", kWindowControl, std::size(kWindowControl) },
 		{ "window:start-drag", nullptr, 0 },
 		{ "git:status", nullptr, 0 },
 		{ "git:diff", kGitDiff, std::size(kGitDiff) },
 		{ "git:discard", kGitDiscard, std::size(kGitDiscard) },
 		{ "files:tree", kFilesTree, std::size(kFilesTree) },
+		{ "files:read", kFilesRead, std::size(kFilesRead) },
 		{ "files:watch", kFilesWatch, std::size(kFilesWatch) },
 	};
 

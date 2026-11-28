@@ -194,7 +194,7 @@ std::wstring PiSessionsRoot() {
 
 std::wstring AppDataDir() { return AppDataRoaming() + L"\\pi Desktop"; }
 
-std::wstring ResolvePiPath() {
+std::wstring ResolvePiPath(const std::wstring& configuredPath) {
 	DWORD n = GetEnvironmentVariableW(L"PI_DESKTOP_PI_PATH", nullptr, 0);
 	if (n > 0) {
 		std::wstring buf(n, L'\0');
@@ -202,12 +202,73 @@ std::wstring ResolvePiPath() {
 		buf.resize(wcslen(buf.c_str()));
 		if (!buf.empty() && FileExists(buf)) return buf;
 	}
+	if (!configuredPath.empty() && FileExists(configuredPath)) return configuredPath;
 	// PATH 查找（优先 pi.exe，兼容 npm 全局安装的 pi.cmd）
 	wchar_t found[MAX_PATH];
 	if (SearchPathW(nullptr, L"pi.exe", nullptr, MAX_PATH, found, nullptr) > 0) return found;
 	if (SearchPathW(nullptr, L"pi.cmd", nullptr, MAX_PATH, found, nullptr) > 0) return found;
 
 	return L"pi.exe";
+}
+
+bool IsBinaryBytes(const std::string& data) {
+	return data.find('\0') != std::string::npos;
+}
+
+bool ResolveSafeChildPath(const std::wstring& root, const std::string& relPath,
+	std::wstring& fullOut, std::string& error) {
+	if (relPath.empty()) { error = "路径为空"; return false; }
+	if (relPath.find(':') != std::string::npos || relPath[0] == '/' || relPath[0] == '\\') {
+		error = "只接受项目内的相对路径";
+		return false;
+	}
+	auto toWin = [](std::wstring s) {
+		for (auto& c : s) if (c == L'/') c = L'\\';
+		return s;
+	};
+	std::wstring rel = toWin(Utf8ToWide(relPath));
+	std::wstring cleanRoot = TrimTrailingSep(toWin(root));
+	if (cleanRoot.empty()) { error = "根目录无效"; return false; }
+
+	std::wstring full(32768, L'\0');
+	std::wstring joined = cleanRoot + L"\\" + rel;
+	DWORD n = GetFullPathNameW(joined.c_str(), (DWORD)full.size(), full.data(), nullptr);
+	if (n == 0 || n >= full.size()) { error = "路径无效"; return false; }
+	full.resize(n);
+	full = toWin(full);
+	if (full.size() <= cleanRoot.size() ||
+		_wcsnicmp(full.c_str(), cleanRoot.c_str(), cleanRoot.size()) != 0 ||
+		full[cleanRoot.size()] != L'\\') {
+		error = "路径超出项目范围";
+		return false;
+	}
+
+	// 拒绝 .git 目录及内部任意路径（大小写不敏感）
+	std::wstring lowerRel = ToLowerW(full.substr(cleanRoot.size() + 1));
+	if (lowerRel.rfind(L".git\\", 0) == 0 || lowerRel == L".git" ||
+		lowerRel.find(L"\\.git\\") != std::wstring::npos ||
+		(lowerRel.size() >= 5 && lowerRel.compare(lowerRel.size() - 5, 5, L"\\.git") == 0)) {
+		error = "不能操作 .git 目录";
+		return false;
+	}
+
+	// 拒绝符号链接/联接点/子模块（从 root 逐段检查 reparse point，防中间目录符号链接绕过）
+	size_t pos = cleanRoot.size();
+	for (;;) {
+		size_t next = full.find(L'\\', pos + 1);
+		std::wstring prefix = (next == std::wstring::npos) ? full : full.substr(0, next);
+		WIN32_FILE_ATTRIBUTE_DATA fad{};
+		if (GetFileAttributesExW(prefix.c_str(), GetFileExInfoStandard, &fad)) {
+			if (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+				error = "不支持符号链接或子模块";
+				return false;
+			}
+		}
+		if (next == std::wstring::npos) break;
+		pos = next;
+	}
+	fullOut = std::move(full);
+	return true;
 }
 
 std::wstring FormatExecutableCommand(const std::wstring& exePath, const std::wstring& args) {

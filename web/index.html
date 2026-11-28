@@ -53,7 +53,7 @@
 				</div>
 				<div class="tb-right">
 					<button id="btn-tree-view" class="tb-icon-btn" title="文件树（Ctrl+E）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 3.6h4.2v3.2H2.2zM2.2 9.2h4.2v3.2H2.2zM9.6 6.8h4.2M9.6 12.4h4.2M6.4 5.2h1.6v7.2H6.4"/></svg></button>
-					<button id="btn-diff-view" class="tb-icon-btn" title="Diff 审查（Ctrl+D）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v10M12 3v10M2.2 5.5L4 3.7l1.8 1.8M14 10.5l-1.8 1.8L10.4 10.5"/></svg></button>
+					<button id="btn-diff-view" class="tb-icon-btn" title="审查（Ctrl+D）"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v10M12 3v10M2.2 5.5L4 3.7l1.8 1.8M14 10.5l-1.8 1.8L10.4 10.5"/></svg></button>
 					<button id="btn-toggle-sidebar" class="tb-icon-btn" title="显示/隐藏侧栏"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button>
 					<div class="tb-win-controls">
 						<button id="win-min" class="tb-win-btn" title="最小化"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 8h9"/></svg></button>
@@ -80,10 +80,21 @@
 					<div class="spacer"></div>
 					<button class="btn tv-refresh" id="tv-refresh" title="重新扫描">刷新</button>
 				</div>
-				<div class="tv-body" id="tv-nodes" role="tree" aria-label="项目文件树"></div>
+				<div class="tv-split">
+					<div class="tv-body" id="tv-nodes" role="tree" aria-label="项目文件树"></div>
+					<div class="tv-preview" id="tv-preview" hidden>
+						<div class="tv-preview-head">
+							<span class="tv-preview-path" id="tv-preview-path"></span>
+							<div class="spacer"></div>
+							<button class="btn tv-preview-btn" id="tv-preview-quote" title="引用到输入框">@ 引用</button>
+							<button class="btn tv-preview-btn" id="tv-preview-close" title="关闭预览">关闭</button>
+						</div>
+						<div class="tv-preview-body" id="tv-preview-body"></div>
+					</div>
+				</div>
 			</div>
 
-			<!-- Diff 审查：与 #chat 互斥显示。必须是 #chat 的兄弟节点 —— #chat > * 是验收契约 -->
+			<!-- 审查：与 #chat 互斥显示。必须是 #chat 的兄弟节点 —— #chat > * 是验收契约 -->
 			<div id="diff-view" hidden>
 				<div class="dv-head">
 					<span class="dv-branch" id="dv-branch"></span>
@@ -204,9 +215,21 @@
 				<button data-v="off">关闭</button><button data-v="writes">写操作</button><button data-v="all">全部</button>
 			</div>
 		</div>
+		<div class="sm-section">外观</div>
+		<div class="sm-row">
+			<span>主题</span>
+			<div class="seg" id="set-theme-mode">
+				<button data-v="auto" title="跟随系统主题">系统</button><button data-v="light">浅色</button><button data-v="dark">深色</button>
+			</div>
+		</div>
 			<div class="sm-section">路径</div>
 			<div class="sm-path"><span class="k">版本</span><span class="v" id="set-app-version" title=""></span></div>
-			<div class="sm-path"><span class="k">pi</span><span class="v" id="set-pi-path" title=""></span></div>
+			<div class="sm-path sm-path-edit">
+				<span class="k">pi</span>
+				<span class="v" id="set-pi-path" title=""></span>
+				<button id="btn-pick-pi" class="sm-mini-btn" type="button" title="手动选择 pi 可执行文件">选择…</button>
+				<button id="btn-reset-pi" class="sm-mini-btn" type="button" title="恢复自动探测" hidden>自动</button>
+			</div>
 			<div class="sm-path"><span class="k">会话</span><span class="v" id="set-sessions-dir" title=""></span></div>
 			<div class="sm-actions">
 				<button id="btn-open-config" class="btn">打开 pi 配置</button>

@@ -17,10 +17,12 @@ struct FileTreeNode {
 	std::string gitStatus; // 两字符 porcelain 状态（" M" / "??" / 空 = 无改动）
 };
 
-// 扫描项目目录生成树。maxDepth 相对 root 计算，0 表示只返回 root 下的直接子项。
+// 扫描项目目录生成树。maxDepth 相对扫描根计算，0 表示只返回直接子项。
+// relDir 非空时按需展开该子目录（相对于 root 的 POSIX 路径），节点仍保留相对 root 的 relPath。
 // gitStatusMap 来自 git_util 的 GitStatus()（key 为 POSIX 相对路径）。
 std::vector<FileTreeNode> BuildFileTree(const std::wstring& root, int maxDepth,
-	const std::map<std::string, std::string>& gitStatusMap);
+	const std::map<std::string, std::string>& gitStatusMap,
+	const std::string& relDir = "");
 
 // 给顶层节点补上 git 汇总状态：目录取子项里"最严重"的那个状态。
 // 用于折叠文件夹时也能看出里面有改动。

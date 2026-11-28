@@ -1,4 +1,4 @@
-// git_util.h — Diff 审查页所需的最小 git 封装
+// git_util.h — 审查页所需的最小 git 封装
 //
 // 设计要点：
 //  - 所有 git 调用钉死参数（-c core.quotepath=false / -c color.ui=false / --no-pager），
