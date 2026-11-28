@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- 内置工具审批扩展 [`resources/pi-approval-extension.js`](../resources/pi-approval-extension.js) 并恢复设置面板中的「工具审批」开关，构建与 Release 打包自动包含 `resources/`。
+- 为助手消息中的 Markdown 代码块和助手回复尾栏增加一键复制按钮。
+- 将待办清单保存至 [`docs/TODO.md`](TODO.md)，精简并整理文档目录结构。
+
+### Fixed
+- 为无边框宿主窗口补充 `WS_SYSMENU` 样式，完善系统关闭 / 任务栏菜单行为。
+- 移除改设置与切换思考强度时的冗余成功气泡提示。
+
 ## [v0.1.0-beta.1] - 2026-11-27
 
 首个公开测试版本（Public Beta），提供基于原生 Win32 + WebView2 的轻量 `pi` 桌面端体验。

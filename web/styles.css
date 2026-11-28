@@ -667,6 +667,37 @@ body {
 	overflow-x: auto;
 	margin: 0.6em 0;
 }
+.assistant-text .code-block { position: relative; margin: 0.6em 0; }
+.assistant-text .code-block pre { margin: 0; padding-right: 40px; }
+.copy-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--ink-4);
+	cursor: pointer;
+	border-radius: 5px;
+	font: inherit;
+	padding: 2px 6px;
+	transition: color 0.12s, background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+.copy-btn svg { width: 13px; height: 13px; flex: none; }
+.copy-btn:hover { color: var(--ink); background: var(--sunken); }
+.copy-btn.copied { color: var(--ok); }
+.code-copy {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	padding: 4px;
+	background: var(--raise);
+	border-color: var(--line);
+	opacity: 0;
+}
+.code-block:hover .code-copy,
+.code-block:focus-within .code-copy,
+.code-copy.copied { opacity: 1; }
+.code-copy:hover { background: var(--raise); border-color: var(--line-strong); }
 .assistant-text pre code { background: none; border: none; padding: 0; font-size: 12px; line-height: 1.6; }
 .assistant-text a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink-5); text-underline-offset: 2px; }
 .assistant-text a:hover { text-decoration-color: var(--ink-3); }
@@ -961,6 +992,23 @@ details[open] > .tool-head .rail-caret { opacity: 1; transform: rotate(90deg); }
 }
 .notice.warn { color: var(--warn); }
 .notice.error { color: var(--danger); }
+
+/* 助手消息尾栏：用量统计 + 一键复制 */
+.msg-foot {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 20px;
+}
+.msg-copy {
+	font-size: 11px;
+	padding: 1px 6px;
+	opacity: 0;
+	margin-left: auto;
+}
+.msg-assistant:hover .msg-copy,
+.msg-assistant:focus-within .msg-copy,
+.msg-copy.copied { opacity: 1; }
 
 /* 用量行：一道短线 + 等宽数字，像仪器读数 */
 .usage-line {

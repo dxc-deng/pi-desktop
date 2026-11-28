@@ -86,5 +86,8 @@ add_custom_command(TARGET pi-desktop POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/web"
         "$<TARGET_FILE_DIR:pi-desktop>/web"
-    COMMENT "Copying web assets to output directory"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        "$<TARGET_FILE_DIR:pi-desktop>/resources"
+    COMMENT "Copying web and resources assets to output directory"
 )

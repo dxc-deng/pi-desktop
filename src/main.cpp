@@ -376,7 +376,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 	RegisterClassExW(&wc);
 
 	HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, kWindowClass, L"pi Desktop",
-		WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+		WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
 		CW_USEDEFAULT, CW_USEDEFAULT, 1280, 860, nullptr, nullptr, hInstance, nullptr);
 	if (!hwnd) return 1;
 

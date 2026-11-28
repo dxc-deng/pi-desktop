@@ -110,7 +110,9 @@ pi-desktop/
 │   ├── architecture.md     # 架构与模块设计说明
 │   ├── CHANGELOG.md        # 版本更新记录
 │   ├── CONTRIBUTING.md     # 贡献指南
-│   └── THIRD_PARTY_NOTICES.md # 第三方组件许可声明
+│   ├── THIRD_PARTY_NOTICES.md # 第三方组件许可声明
+│   └── TODO.md             # 后续演进待办清单
+├── resources/              # 可选运行时资源（工具审批扩展等）
 ├── src/                    # Win32 宿主与 WebView2 桥接层（C++17）
 │   ├── main.cpp            # 无边框窗口、DPI、WebView2 初始化与消息循环
 │   ├── bridge.cpp/.h       # WebMessage IPC 分发、后台工作线程
@@ -136,6 +138,7 @@ pi-desktop/
 
 - [架构说明](docs/architecture.md)
 - [更新日志](docs/CHANGELOG.md)
+- [待办清单](docs/TODO.md)
 - [贡献指南](docs/CONTRIBUTING.md)
 - [第三方组件许可声明](docs/THIRD_PARTY_NOTICES.md)
 

@@ -16,6 +16,8 @@ const ICON_THINK = '<svg class="think-icon" viewBox="0 0 16 16" fill="none" stro
 const ICON_SEND = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/></svg>';
 const ICON_FOLDER = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4.5h4l1.6 2H14v6H2v-8z"/></svg>';
+const ICON_COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7a1.2 1.2 0 0 0-1.2-1.2H3.7a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>';
+const ICON_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.6l3.2 3.2 6.4-7.2"/></svg>';
 // 思考块折叠箭头
 const ICON_CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
 // 欢迎屏的 π 标记（与 assets/logo.svg 同形，反白用于墨色方块）
@@ -1431,6 +1433,17 @@ function renderMarkdownInto(el, text, highlight = true) {
 	el.querySelectorAll("pre code").forEach((block) => {
 		try { hljs.highlightElement(block); } catch { /* 忽略高亮失败 */ }
 	});
+	el.querySelectorAll("pre").forEach((pre) => {
+		if (!pre.parentNode || pre.parentNode.classList.contains("code-block")) return;
+		const wrap = document.createElement("div");
+		wrap.className = "code-block";
+		pre.parentNode.insertBefore(wrap, pre);
+		wrap.appendChild(pre);
+		wrap.appendChild(makeCopyButton(() => (pre.querySelector("code") || pre).textContent || "", {
+			cls: "code-copy",
+			title: "复制代码",
+		}));
+	});
 }
 
 function makeUsageLine(usage) {
@@ -1486,8 +1499,25 @@ function renderAssistantFinal(msg, { liveRoot = null } = {}) {
 		}
 	}
 
+	const replyText = (msg.content || [])
+		.filter((b) => b.type === "text" && b.text)
+		.map((b) => b.text)
+		.join("\n\n")
+		.trim();
 	const usage = makeUsageLine(msg.usage);
-	if (usage) root.appendChild(usage);
+	if (usage || replyText) {
+		const foot = document.createElement("div");
+		foot.className = "msg-foot";
+		if (usage) foot.appendChild(usage);
+		if (replyText) {
+			foot.appendChild(makeCopyButton(() => replyText, {
+				cls: "msg-copy",
+				title: "复制整条回复",
+				textLabel: "复制",
+			}));
+		}
+		root.appendChild(foot);
+	}
 
 	if (msg.stopReason === "error" && msg.errorMessage) {
 		root.appendChild(makeNotice(msg.errorMessage, "error"));
@@ -3171,19 +3201,50 @@ function openCtxMenu(x, y, items) {
 	els.ctxMenu.style.top = `${Math.max(6, Math.min(y, innerHeight - r.height - 8))}px`;
 }
 
-function copyToClipboard(text, message = "路径已复制") {
+function copyTextRaw(text) {
 	try {
 		const ta = document.createElement("textarea");
-		ta.value = text;
+		ta.value = text ?? "";
 		ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
 		document.body.appendChild(ta);
 		ta.select();
-		document.execCommand("copy");
+		const ok = document.execCommand("copy");
 		ta.remove();
-		toast(message);
+		return ok;
 	} catch {
-		toast("复制失败", "error");
+		return false;
 	}
+}
+
+function makeCopyButton(getText, { cls = "", title = "复制", textLabel = "" } = {}) {
+	const btn = document.createElement("button");
+	btn.type = "button";
+	btn.className = `copy-btn ${cls}`.trim();
+	btn.title = title;
+	btn.setAttribute("aria-label", title);
+	const setState = (copied) => {
+		btn.classList.toggle("copied", copied);
+		btn.innerHTML = (copied ? ICON_CHECK : ICON_COPY) +
+			(textLabel ? `<span>${copied ? "已复制" : textLabel}</span>` : "");
+	};
+	setState(false);
+	let timer = null;
+	btn.addEventListener("click", (e) => {
+		e.stopPropagation();
+		if (!copyTextRaw(getText())) {
+			toast("复制失败", "error");
+			return;
+		}
+		setState(true);
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(() => { timer = null; setState(false); }, 1500);
+	});
+	return btn;
+}
+
+function copyToClipboard(text, message = "路径已复制") {
+	if (copyTextRaw(text)) toast(message);
+	else toast("复制失败", "error");
 }
 
 function copyDiagnostics() {
