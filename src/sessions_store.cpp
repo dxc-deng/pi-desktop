@@ -83,7 +83,6 @@ bool SummarizeSessionFile(const std::wstring& file, SessionInfo* out) {
 		start = end + 1;
 		if (line.empty()) continue;
 		if (gotHeader && !out->snippet.empty()) {
-			if (!out->name.empty()) break;
 			if (line.find("\"session_info\"") == std::string::npos) continue;
 		}
 		try {
@@ -112,7 +111,6 @@ bool SummarizeSessionFile(const std::wstring& file, SessionInfo* out) {
 		} catch (...) {
 			continue; // 单行字段类型异常：跳过该行，不影响整个列表
 		}
-		if (gotHeader && !out->name.empty() && !out->snippet.empty()) break;
 	}
 	if (!gotHeader) return false;
 	out->file = file;

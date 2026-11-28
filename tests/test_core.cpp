@@ -169,6 +169,25 @@ void TestRecentsStore() {
 		}
 		for (auto& wth : workers) wth.join();
 	}
+
+	// Verify ListSessions picks up the latest session_info rename
+	TempDir sessRoot("sessions");
+	wchar_t prevSessEnv[1024]{};
+	DWORD prevSessLen = GetEnvironmentVariableW(L"PI_CODING_AGENT_SESSION_DIR", prevSessEnv, 1024);
+	SetEnvironmentVariableW(L"PI_CODING_AGENT_SESSION_DIR", sessRoot.path.wstring().c_str());
+	const fs::path sFile = sessRoot.path / "proj" / "demo.jsonl";
+	const std::string projPath = "C:\\demo\\proj";
+	WriteUtf8(sFile,
+		nlohmann::json({ {"type", "session"}, {"id", "s1"}, {"cwd", projPath} }).dump() + "\n" +
+		nlohmann::json({ {"type", "session_info"}, {"name", "Old Title"} }).dump() + "\n" +
+		nlohmann::json({ {"type", "message"}, {"message", { {"role", "user"}, {"content", "hello world"} }} }).dump() + "\n" +
+		nlohmann::json({ {"type", "session_info"}, {"name", "Latest Renamed Title"} }).dump() + "\n"
+	);
+	auto sessions = ListSessions(nullptr);
+	EXPECT(sessions.size() == 1);
+	EXPECT(sessions[0].name == "Latest Renamed Title");
+	EXPECT(sessions[0].snippet == "hello world");
+	SetEnvironmentVariableW(L"PI_CODING_AGENT_SESSION_DIR", prevSessLen > 0 ? prevSessEnv : nullptr);
 }
 
 void TestFileTree() {

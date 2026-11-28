@@ -9,17 +9,17 @@
 ## 核心特性
 
 - **原生轻量宿主**：Win32 无边框窗口（支持 Per-Monitor V2 DPI 缩放、Win11 DWM 圆角与窗口状态记忆），通过 WebView2 虚拟主机映射（`https://pi-desktop.local/`）加载本地前端与严格 CSP。
-- **项目管理与会话恢复**：侧栏管理最近项目，后台扫描 `~/.pi/agent/sessions`（或 `PI_CODING_AGENT_SESSION_DIR`）并支持按项目切换、重命名、删除与 HTML 导出会话。
+- **项目管理与会话恢复**：侧栏管理最近项目，后台扫描 `~/.pi/agent/sessions`（或 `PI_CODING_AGENT_SESSION_DIR`）并支持同项目会话热切换（`switch_session`）、从历史消息分叉（`fork`）、重命名、删除与 HTML 导出会话。
 - **流式富文本与工具时间线**：
   - 流式 Markdown 渲染（`marked` + `DOMPurify` + `highlight.js`）与可折叠思考块。
   - 工具调用时间线卡片，针对 `edit` / `write` 自动渲染增量行数统计与红绿文本 Diff。
 - **多模态与输入补全**：
   - 支持多选图片对话框、剪贴板粘贴与拖拽上传图片附件（单张上限 5 MB）。
-  - 支持 `/` 斜杠命令补全与 `@` 项目文件提及补全。
+  - 支持 `/` 斜杠命令补全、`@` 项目文件提及补全，以及 `!` 前缀直连本地 Shell 执行（实时流式输出并支持随时中止，结果写入会话上下文）。
 - **模型与对话控制**：
   - 模型与思考强度快速切换面板（`Ctrl+T`）。
   - 流式过程中支持「插话（`steer`）」/「完成后发送（`followUp`）」队列模式，以及随时中止与上下文压缩设置。
-  - 底部状态栏实时显示上下文占比环形图、累计 Token 与缓存命中率（`CH`）。
+  - 底部状态栏实时显示上下文占比环形图（点击可触发带自定义保留重点的手动压缩）、累计 Token 与缓存命中率（`CH`）。
 - **内置文件树与 Git 审查**：
   - **文件树视图（`Ctrl+E`）**：支持多层目录按需展开、`ReadDirectoryChangesW` 实时目录监听、右键菜单（预览文件内容 / `@` 引用 / 打开所在文件夹 / 复制路径）与只读代码预览面板。
   - **审查视图（`Ctrl+D`）**：查看分支与改动文件列表，支持「只看本会话」、未跟踪（`??`）与部分暂存（`MM`/`AM`）双状态改动预览，以及丢弃单个文件改动。
@@ -91,7 +91,7 @@ cmake --build --preset vs2026-release
 | `Ctrl+K` | 打开全局命令面板（`Tab` 切换分组） |
 | `Ctrl+E` | 切换项目文件树视图 |
 | `Ctrl+D` | 切换 Git 审查视图 |
-| `@` / `/` | 触发项目文件引用 / 斜杠命令补全 |
+| `@` / `/` / `!` | 触发项目文件引用 / 斜杠命令补全 / 内嵌 Shell 执行 |
 
 ---
 
@@ -117,8 +117,8 @@ pi-desktop/
 │   ├── architecture.md     # 架构与模块设计说明
 │   ├── CHANGELOG.md        # 版本更新记录
 │   ├── CONTRIBUTING.md     # 贡献指南
+│   ├── ROADMAP.md          # 演进路线图与功能增强规划
 │   ├── THIRD_PARTY_NOTICES.md # 第三方组件许可声明
-│   └── TODO.md             # 后续演进待办清单
 ├── installer/              # Windows NSIS 安装包脚本
 │   └── pi-desktop.nsi
 ├── resources/              # 可选运行时资源（工具审批扩展等）
@@ -148,7 +148,7 @@ pi-desktop/
 
 - [架构说明](docs/architecture.md)
 - [更新日志](docs/CHANGELOG.md)
-- [待办清单](docs/TODO.md)
+- [演进路线图](docs/ROADMAP.md)
 - [贡献指南](docs/CONTRIBUTING.md)
 - [第三方组件许可声明](docs/THIRD_PARTY_NOTICES.md)
 

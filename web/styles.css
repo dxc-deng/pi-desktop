@@ -638,6 +638,7 @@ body {
 
 /* 用户消息：右对齐，浅底 + 描边 */
 .msg-user {
+	position: relative;
 	align-self: flex-end;
 	max-width: min(520px, 100%);
 	background: var(--panel);
@@ -648,6 +649,37 @@ body {
 	word-break: break-word;
 	line-height: 1.6;
 }
+.msg-fork-btn {
+	position: absolute;
+	top: 50%;
+	left: -28px;
+	transform: translateY(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	background: var(--raise);
+	color: var(--ink-4);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity var(--t-fast), color var(--t-fast), background var(--t-fast), border-color var(--t-fast);
+}
+/* 保持光标从气泡向右移入左外侧按钮时不脱焦 */
+.msg-fork-btn::after {
+	content: "";
+	position: absolute;
+	top: -4px;
+	bottom: -4px;
+	right: -8px;
+	width: 10px;
+}
+.msg-fork-btn svg { width: 12px; height: 12px; }
+.msg-user:hover .msg-fork-btn,
+.msg-user:focus-within .msg-fork-btn { opacity: 1; }
+.msg-fork-btn:hover { color: var(--ink); background: var(--sunken); border-color: var(--line-strong); }
 .msg-user img { max-width: 260px; max-height: 200px; border-radius: 6px; margin-top: 6px; display: block; }
 
 /* 助手消息：无气泡，纯铺排 */
@@ -992,7 +1024,20 @@ details[open] > .tool-head .rail-caret { opacity: 1; transform: rotate(90deg); }
 	border-radius: 50%;
 	background: var(--ink-2);
 }
-.msg-bash .cmd { color: var(--ink); white-space: pre-wrap; word-break: break-all; }
+.msg-bash-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.msg-bash .cmd { flex: 1; min-width: 0; color: var(--ink); white-space: pre-wrap; word-break: break-all; }
+.bash-abort {
+	flex: none;
+	font-size: 10.5px;
+	padding: 1px 7px;
+	color: var(--danger);
+	border-color: var(--danger-edge);
+}
+.bash-abort:hover { background: var(--danger-wash); }
 .msg-bash .out {
 	color: var(--ink-3);
 	white-space: pre-wrap;
@@ -1167,17 +1212,35 @@ details[open] > .tool-head .rail-caret { opacity: 1; transform: rotate(90deg); }
 
 #composer { padding: 10px 24px 6px; position: relative; }
 
-/* 上下文环形进度圈（ 实时跟随） */
+/* 上下文环形进度圈（可点击触发手动压缩） */
 .ctx-ring {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
 	flex: none;
+	border: none;
+	background: none;
+	padding: 2px 6px;
+	border-radius: 999px;
+	cursor: pointer;
 	color: var(--ink-3);
 	font-size: 10.5px;
 	font-family: var(--font-mono);
 	font-variant-numeric: tabular-nums;
+	transition: background var(--t-fast), color var(--t-fast);
 }
+.ctx-ring:hover { background: var(--sunken); color: var(--ink); }
+.bash-badge {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	color: var(--action);
+	background: var(--action-wash);
+	border: 1px solid var(--action-edge);
+	border-radius: 999px;
+	padding: 1px 8px;
+}
+#composer-box.bash-mode { border-color: var(--action-edge); }
 .ctx-ring svg { width: 16px; height: 16px; transform: rotate(-90deg); flex: none; }
 .ctx-ring circle { fill: none; stroke-width: 2.5; }
 .ctx-ring .track { stroke: var(--sunken); }
@@ -1638,8 +1701,16 @@ details[open] > .tool-head .rail-caret { opacity: 1; transform: rotate(90deg); }
 	word-break: break-word;
 }
 .modal-detail .k { color: var(--ink-4); }
-#modal-options { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px 0; }
+#modal-options {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 10px 16px 0;
+	max-height: 52vh;
+	overflow-y: auto;
+}
 #modal-options .btn { text-align: center; }
+#modal-options.left-align .btn { text-align: left; }
 #modal-input {
 	display: block;
 	width: calc(100% - 32px);

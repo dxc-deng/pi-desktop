@@ -18,6 +18,7 @@ const ICON_STOP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" st
 const ICON_FOLDER = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4.5h4l1.6 2H14v6H2v-8z"/></svg>';
 const ICON_COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7a1.2 1.2 0 0 0-1.2-1.2H3.7a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>';
 const ICON_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.6l3.2 3.2 6.4-7.2"/></svg>';
+const ICON_FORK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M4.5 5v6M4.5 7.5c0-1 2.2-1 5.5-1"/></svg>';
 // 思考块折叠箭头
 const ICON_CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
 // 欢迎屏的 π 标记（与 assets/logo.svg 同形，反白用于墨色方块）
@@ -77,6 +78,7 @@ const els = {
 	btnTitleMenu: $("#btn-title-menu"),
 	titleMenu: $("#title-menu"),
 	tmNewChat: $("#tm-new-chat"),
+	tmFork: $("#tm-fork"),
 	tmRename: $("#tm-rename"),
 	tmExport: $("#tm-export"),
 	tmOpenSessionDir: $("#tm-open-session-dir"),
@@ -105,6 +107,8 @@ const els = {
 	dvPane: $("#dv-pane"),
 	dvRefresh: $("#dv-refresh"),
 	dvOnlySession: $("#dv-only-session"),
+	composerBox: $("#composer-box"),
+	bashBadge: $("#bash-badge"),
 	composer: $("#composer"),
 	statusbar: $("#statusbar"),
 	// 命令面板
@@ -130,8 +134,13 @@ const S = {
 	sessionMeta: null, // { cwd, sessionPath }
 	sessionFile: null,
 	streaming: false,
+	bashRunning: false,
+	liveBash: null, // { el, outEl, stopBtn, command, buf }
 	compacting: false,
+	compactSeq: 0,
 	retrying: false,
+	switchingSession: false,
+	forkMessages: [], // [{ entryId, text }]
 	model: null, // { provider, id, name, ... }
 	models: [],
 	thinkingLevels: [],
@@ -376,6 +385,7 @@ function openModal(opts) {
 		}
 
 		els.modalOptions.innerHTML = "";
+		els.modalOptions.classList.toggle("left-align", !!opts.optionsAlignLeft);
 		els.modalActions.innerHTML = "";
 		els.modalInput.hidden = true;
 
@@ -384,15 +394,15 @@ function openModal(opts) {
 			for (const opt of opts.options) {
 				const btn = document.createElement("button");
 				btn.className = "btn";
-				btn.textContent = opt;
-				btn.onclick = () => closeModal({ value: opt });
+				const label = typeof opt === "string" ? opt : opt.label;
+				const value = typeof opt === "string" ? opt : opt.value;
+				btn.textContent = label;
+				btn.onclick = () => closeModal({ value });
 				els.modalOptions.appendChild(btn);
 			}
 		} else if (opts.input) {
 			els.modalInput.hidden = false;
 			els.modalInput.value = opts.input.prefill || "";
-			els.modalInput.focus();
-			els.modalInput.select();
 		} else {
 			els.modalInput.hidden = true;
 		}
@@ -413,17 +423,24 @@ function openModal(opts) {
 			hint.textContent = opts.input ? "Enter 确定 · Esc 取消" : "Enter 允许 · Esc 拒绝";
 			els.modalActions.appendChild(hint);
 		}
+		let primaryBtn = null;
 		if (opts.input) {
-			mk("确定", "btn-primary", null); // value 从输入框取
+			primaryBtn = mk("确定", "btn-primary", null); // value 从输入框取
 			mk("取消", "", { cancelled: true });
 		} else if (!opts.options) {
-			mk("确定", "btn-primary", { confirmed: true });
+			primaryBtn = mk("确定", "btn-primary", { confirmed: true });
 			mk("取消", "", { cancelled: true });
 		} else {
 			mk("取消", "", { cancelled: true });
 		}
 
 		els.modalOverlay.hidden = false;
+		if (opts.input) {
+			els.modalInput.focus();
+			els.modalInput.select();
+		} else if (!opts.options && primaryBtn) {
+			primaryBtn.focus();
+		}
 	});
 
 	function closeModal(val) {
@@ -496,6 +513,9 @@ function clearChat() {
 		lazyHljsObserver.disconnect();
 	}
 	S.live = null;
+	S.liveBash = null;
+	S.bashRunning = false;
+	S.forkMessages = [];
 	S.toolCards = new Map();
 	// 本会话改动文件集合与新会话同生命周期。注意语义边界：
 	// 只能记录"被 edit/write 显式指到的文件"；bash 里的 sed/rm 等无法识别。
@@ -511,6 +531,7 @@ function clearChat() {
 	S.treeQueued = false;
 	S.diffSeq = (S.diffSeq || 0) + 1;
 	S.diffPaneSeq = (S.diffPaneSeq || 0) + 1;
+	updateComposer();
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,6 +1372,8 @@ const PAL_GROUPS = ["会话", "命令", "操作", "项目", "文件"];
 function paletteActions() {
 	const acts = [
 		{ id: "new-chat", label: "新建对话", hint: "Ctrl+N", run: () => newChat() },
+		{ id: "fork-session", label: "从历史消息分叉", run: () => openForkPicker() },
+		{ id: "compact-session", label: "压缩上下文", run: () => openCompactPrompt() },
 		{ id: "toggle-diff", label: S.diffView ? "返回聊天" : "审查", hint: "Ctrl+D", run: () => setDiffView(!S.diffView) },
 		{ id: "toggle-tree", label: els.treeView.hidden ? "文件树" : "返回聊天", hint: "Ctrl+E", run: () => setView(els.treeView.hidden ? "tree" : "chat") },
 		{ id: "model", label: "切换模型 / 思考强度", hint: "Ctrl+T", run: () => { if (!els.modelPill.disabled) { openModelMenu(); els.mmSearch.focus(); } } },
@@ -1382,7 +1405,7 @@ async function paletteSessions() {
 				id: "sess:" + s.file,
 				label: s.name || s.snippet || "(未命名)",
 				hint: relTime(s.mtime),
-				run: () => startProject(s.cwd, s.file),
+				run: () => activateSession(s.cwd, s.file),
 			}));
 	} catch {
 		return [];
@@ -1628,6 +1651,137 @@ els.palSearch.addEventListener("keydown", (e) => {
 	}
 });
 
+
+function bubbleUserText(el) {
+	// 跳过右上/左侧操作按钮文案（图标无文本，防御起见仅取文本节点或内容块）
+	const parts = [];
+	for (const node of el.childNodes) {
+		if (node.nodeType === Node.TEXT_NODE) parts.push(node.textContent || "");
+		else if (node.nodeType === Node.ELEMENT_NODE && !node.classList.contains("msg-fork-btn") && node.tagName !== "IMG") {
+			parts.push(node.textContent || "");
+		}
+	}
+	return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+function attachForkButton(el, entryId) {
+	let btn = el.querySelector(".msg-fork-btn");
+	if (!entryId) {
+		if (btn) btn.remove();
+		return;
+	}
+	if (!btn) {
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "msg-fork-btn";
+		btn.title = "从此处分叉会话";
+		btn.setAttribute("aria-label", "从此处分叉会话");
+		btn.innerHTML = ICON_FORK;
+		el.appendChild(btn);
+	}
+	btn.onclick = (e) => {
+		e.stopPropagation();
+		forkByEntryId(entryId);
+	};
+}
+
+/** 根据 get_fork_messages 返回的可分叉点给对应的用户气泡挂分叉按钮。 */
+function decorateForkButtons() {
+	const forks = Array.isArray(S.forkMessages) ? S.forkMessages : [];
+	const bubbles = [...els.chat.querySelectorAll(".msg-user")];
+	let fi = 0;
+	for (const el of bubbles) {
+		const bText = bubbleUserText(el);
+		let matchedId = null;
+		for (let k = fi; k < forks.length; k++) {
+			const fText = String(forks[k].text || "").replace(/\s+/g, " ").trim();
+			if (fText === bText || (!bText && !fText)) {
+				matchedId = forks[k].entryId;
+				fi = k + 1;
+				break;
+			}
+		}
+		attachForkButton(el, matchedId);
+	}
+}
+
+async function refreshForkMessages() {
+	if (!S.cwd || S.connect.status !== "ready") return;
+	try {
+		const r = await command({ type: "get_fork_messages", timeoutMs: 8000 });
+		S.forkMessages = (r && r.data && Array.isArray(r.data.messages)) ? r.data.messages : [];
+		decorateForkButtons();
+	} catch {
+		/* 忽略旧版本或不适用状态的探测失败 */
+	}
+}
+
+async function forkByEntryId(entryId) {
+	if (!entryId || !S.cwd) return;
+	if (S.streaming || S.bashRunning) {
+		toast("请等待当前生成或命令结束后再分叉", "warning");
+		return;
+	}
+	try {
+		const r = await command({ type: "fork", entryId, timeoutMs: 10000 });
+		if (r.data && r.data.cancelled) {
+			toast("分叉操作被扩展取消", "warning");
+			return;
+		}
+		clearChat();
+		S.firstUserText = null;
+		S.explicitName = "";
+		await rebuildFromState();
+		appendNotice("已从选定消息分叉出新分支");
+		if (r.data && typeof r.data.text === "string" && r.data.text) {
+			els.input.value = r.data.text;
+			autosizeInput();
+		}
+		els.input.focus();
+	} catch (err) {
+		toast(`分叉失败：${err.message}`, "error");
+	}
+}
+
+async function openForkPicker() {
+	if (!S.cwd || S.connect.status !== "ready") {
+		toast("请先打开项目文件夹", "warning");
+		return;
+	}
+	if (S.streaming || S.bashRunning) {
+		toast("请等待当前生成或命令结束后再分叉", "warning");
+		return;
+	}
+	let list = [];
+	try {
+		const r = await command({ type: "get_fork_messages", timeoutMs: 10000 });
+		list = (r && r.data && Array.isArray(r.data.messages)) ? r.data.messages : [];
+		S.forkMessages = list;
+		decorateForkButtons();
+	} catch (err) {
+		toast(`获取可分叉消息失败：${err.message}`, "error");
+		return;
+	}
+	if (list.length === 0) {
+		toast("当前会话暂无可分叉的历史消息", "info");
+		return;
+	}
+	const reversed = list.slice().reverse();
+	const options = reversed.map((m, idx) => {
+		const num = list.length - idx;
+		const preview = String(m.text || "").replace(/\s+/g, " ").trim().slice(0, 72) || "(空消息)";
+		return { label: `#${num} · ${preview}`, value: m.entryId };
+	});
+	const picked = await showModal({
+		title: "从历史消息分叉",
+		message: "选择一条用户消息作为分叉起点（原消息内容会填入输入框供微调）：",
+		options,
+		optionsAlignLeft: true,
+	});
+	if (!picked.cancelled && picked.value) {
+		await forkByEntryId(picked.value);
+	}
+}
 
 function appendUserBubble(msg) {
 	const el = document.createElement("div");
@@ -2013,17 +2167,34 @@ function fillCardFromResult(card, msg) {
 	card.finish({ isError: !!msg.isError, durationMs: null });
 }
 
-function appendBashExecution(msg) {
+function makeBashBlock(commandText, { live = false } = {}) {
 	const el = document.createElement("div");
 	el.className = "msg-bash";
+	const head = document.createElement("div");
+	head.className = "msg-bash-head";
 	const cmd = document.createElement("div");
 	cmd.className = "cmd";
-	cmd.textContent = "$ " + msg.command;
+	cmd.textContent = "$ " + commandText;
+	head.appendChild(cmd);
+	let stopBtn = null;
+	if (live) {
+		stopBtn = document.createElement("button");
+		stopBtn.type = "button";
+		stopBtn.className = "btn bash-abort";
+		stopBtn.textContent = "中止";
+		stopBtn.onclick = () => abortActiveBash();
+		head.appendChild(stopBtn);
+	}
 	const out = document.createElement("div");
 	out.className = "out";
-	out.textContent = msg.output || (msg.exitCode != null ? `(退出码 ${msg.exitCode})` : "");
-	el.appendChild(cmd);
+	el.appendChild(head);
 	el.appendChild(out);
+	return { el, outEl: out, stopBtn };
+}
+
+function appendBashExecution(msg) {
+	const { el, outEl } = makeBashBlock(msg.command || "");
+	outEl.textContent = msg.output || (msg.exitCode != null ? `(退出码 ${msg.exitCode})` : "");
 	if (msg.truncated) {
 		const note = document.createElement("div");
 		note.className = "out";
@@ -2032,6 +2203,67 @@ function appendBashExecution(msg) {
 	}
 	els.chat.appendChild(el);
 	scrollBottom();
+}
+
+async function abortActiveBash() {
+	if (!S.bashRunning) return;
+	try {
+		await command({ type: "abort_bash", timeoutMs: 5000 });
+	} catch (err) {
+		toast(`中止命令失败：${err.message}`, "error");
+	}
+}
+
+async function runBashCommand(cmdText) {
+	if (!S.cwd || S.connect.status !== "ready") {
+		toast("请先选择项目文件夹", "warning");
+		return;
+	}
+	if (S.streaming || S.bashRunning) {
+		toast("已有任务或命令正在运行", "warning");
+		return;
+	}
+	const card = makeBashBlock(cmdText, { live: true });
+	card.outEl.textContent = "正在执行…";
+	els.chat.appendChild(card.el);
+	scrollBottom();
+	S.bashRunning = true;
+	S.liveBash = { el: card.el, outEl: card.outEl, stopBtn: card.stopBtn, command: cmdText, buf: "", syncedFromEvent: false };
+	els.input.value = "";
+	autosizeInput();
+	hideCmdPopup();
+	hideFilePopup();
+	updateComposer();
+	try {
+		const r = await command({ type: "bash", command: cmdText });
+		const d = (r && r.data) || {};
+		if (S.liveBash && S.liveBash.el === card.el) {
+			if (card.stopBtn) card.stopBtn.remove();
+			if (!S.liveBash.syncedFromEvent) {
+				if (d.output) card.outEl.textContent = d.output;
+				else if (d.cancelled) card.outEl.textContent = "(已中止)";
+				else if (d.exitCode != null) card.outEl.textContent = `(退出码 ${d.exitCode})`;
+				else card.outEl.textContent = "(无输出)";
+				if (d.truncated) {
+					const note = document.createElement("div");
+					note.className = "out";
+					note.textContent = "… 输出已截断";
+					card.el.appendChild(note);
+				}
+			}
+		}
+		refreshStats();
+		refreshSessions();
+	} catch (err) {
+		if (card.stopBtn) card.stopBtn.remove();
+		card.outEl.textContent = `执行失败：${err.message}`;
+		toast(`命令执行失败：${err.message}`, "error");
+	} finally {
+		if (S.liveBash && S.liveBash.el === card.el) S.liveBash = null;
+		S.bashRunning = false;
+		updateComposer();
+		scrollBottom();
+	}
 }
 
 function makeNotice(text, kind = "") {
@@ -2313,12 +2545,20 @@ function finalizeLive(msg) {
 // 事件处理
 // ---------------------------------------------------------------------------
 
+function updateBashModeHint() {
+	if (!els.bashBadge || !els.composerBox) return;
+	const isBash = !S.streaming && !S.bashRunning && els.input.value.trimStart().startsWith("!");
+	els.bashBadge.hidden = !isBash;
+	els.composerBox.classList.toggle("bash-mode", isBash);
+}
+
 function updateComposer() {
 	// 发送键 ⇄ 停止键（ZCode 式形态切换）
-	if (S.streaming) {
+	const busy = S.streaming || S.bashRunning;
+	if (busy) {
 		els.btnSend.innerHTML = ICON_STOP;
 		els.btnSend.classList.add("stop");
-		els.btnSend.title = "停止（abort）";
+		els.btnSend.title = S.bashRunning ? "中止命令（abort_bash）" : "停止（abort）";
 		els.streamDot.hidden = false;
 	} else {
 		els.btnSend.innerHTML = ICON_SEND;
@@ -2327,6 +2567,7 @@ function updateComposer() {
 		els.streamDot.hidden = true;
 	}
 	els.sendMode.hidden = !S.streaming;
+	updateBashModeHint();
 }
 
 function handleEvent(record) {
@@ -2348,6 +2589,7 @@ function handleEvent(record) {
 			updateComposer();
 			refreshStats();
 			refreshSessions();
+			refreshForkMessages();
 			break;
 
 		case "message_start": {
@@ -2362,11 +2604,33 @@ function handleEvent(record) {
 				if (card) fillCardFromResult(card, msg);
 				else appendToolResultStandalone(msg);
 			} else if (msg.role === "bashExecution") {
-				appendBashExecution(msg);
+				if (S.liveBash) {
+					S.liveBash.syncedFromEvent = true;
+					S.liveBash.outEl.textContent = msg.output || (msg.exitCode != null ? `(退出码 ${msg.exitCode})` : "");
+					if (S.liveBash.stopBtn) S.liveBash.stopBtn.remove();
+					if (msg.truncated) {
+						const note = document.createElement("div");
+						note.className = "out";
+						note.textContent = "… 输出已截断";
+						S.liveBash.el.appendChild(note);
+					}
+				} else {
+					appendBashExecution(msg);
+				}
 			} else if (msg.role === "compactionSummary") {
 				appendNotice(`上下文已压缩（此前 ${fmtTokens(msg.tokensBefore)} tokens）`, "warn");
 			} else if (msg.role === "branchSummary") {
 				appendNotice("分支摘要", "warn");
+			}
+			break;
+		}
+
+		case "bash_execution_update": {
+			if (S.liveBash) {
+				S.liveBash.buf += record.delta || "";
+				S.liveBash.outEl.textContent = S.liveBash.buf || "正在执行…";
+				S.liveBash.outEl.scrollTop = S.liveBash.outEl.scrollHeight;
+				scrollBottom();
 			}
 			break;
 		}
@@ -2448,6 +2712,7 @@ function handleEvent(record) {
 
 		case "compaction_end":
 			S.compacting = false;
+			S.compactSeq = (S.compactSeq || 0) + 1;
 			if (record.aborted) appendNotice("压缩已中止", "warn");
 			else if (record.errorMessage) appendNotice(`压缩失败：${record.errorMessage}`, "error");
 			else if (record.result) {
@@ -2669,7 +2934,7 @@ async function refreshStats() {
 			els.ctxRing.hidden = false;
 			const pct = Math.min(100, Math.max(0, cu.percent ?? 0));
 			els.ctxRingText.textContent = `${fmtTokens(cu.tokens)} · ${Math.round(pct)}%`;
-			els.ctxRing.title = `上下文 ${fmtTokens(cu.tokens)} / ${fmtTokens(cu.contextWindow)} tokens`;
+			els.ctxRing.title = `上下文 ${fmtTokens(cu.tokens)} / ${fmtTokens(cu.contextWindow)} tokens · 点击手动压缩`;
 			const arc = els.ctxRing.querySelector(".arc");
 			arc.style.strokeDashoffset = String(RING_CIRC * (1 - pct / 100));
 			els.ctxRing.className =
@@ -3099,6 +3364,10 @@ els.tmNewChat.addEventListener("click", () => {
 	els.titleMenu.hidden = true;
 	els.btnNewChat.click();
 });
+els.tmFork.addEventListener("click", () => {
+	els.titleMenu.hidden = true;
+	openForkPicker();
+});
 els.tmRename.addEventListener("click", () => {
 	els.titleMenu.hidden = true;
 	if (els.sessionName.disabled) {
@@ -3268,6 +3537,43 @@ function buildModelMenu() {
 	if (hl) hl.scrollIntoView({ block: "nearest" });
 }
 
+async function openCompactPrompt() {
+	if (!S.cwd || S.connect.status !== "ready") {
+		toast("请先打开项目文件夹", "warning");
+		return;
+	}
+	if (S.streaming || S.bashRunning) {
+		toast("请等待当前生成或命令结束后再压缩", "warning");
+		return;
+	}
+	if (S.compacting) {
+		toast("上下文压缩正在进行中", "info");
+		return;
+	}
+	const r = await showModal({
+		title: "压缩上下文",
+		message: "可填写需要重点保留的内容（留空直接按 Enter 执行默认压缩）：",
+		input: { prefill: "" },
+	});
+	if (r.cancelled) return;
+	const custom = (r.value || "").trim();
+	const seqBefore = S.compactSeq || 0;
+	try {
+		await command({
+			type: "compact",
+			...(custom ? { customInstructions: custom } : {}),
+			timeoutMs: 60000,
+		});
+	} catch (err) {
+		// 若 pi 已发过 compaction_end（内置 appendNotice 报错），不重复弹 toast
+		if ((S.compactSeq || 0) === seqBefore) {
+			toast(`压缩失败：${err.message}`, "error");
+		}
+	}
+}
+
+els.ctxRing.addEventListener("click", openCompactPrompt);
+
 async function rebuildFromState() {
 	try {
 		const [stateR, msgsR] = await Promise.all([
@@ -3314,6 +3620,7 @@ async function rebuildFromState() {
 		updateComposer();
 		refreshStats();
 		refreshSessions();
+		refreshForkMessages();
 	} catch (err) {
 		appendNotice(`获取会话状态失败：${err.message}`, "error");
 	}
@@ -3376,10 +3683,45 @@ function setUiSessionActive(active) {
 	}
 }
 
+async function activateSession(cwd, sessionPath) {
+	const canHotSwitch = !!sessionPath &&
+		S.connect.status === "ready" &&
+		normPath(cwd) === normPath(S.cwd) &&
+		!S.streaming &&
+		!S.bashRunning;
+	if (!canHotSwitch) {
+		return startProject(cwd, sessionPath);
+	}
+	const seq = ++S.connect.seq;
+	try {
+		const r = await command({ type: "switch_session", sessionPath, timeoutMs: 10000 });
+		if (seq !== S.connect.seq) return;
+		if (r.data && r.data.cancelled) {
+			toast("切换会话被扩展取消", "warning");
+			return;
+		}
+		S.sessionMeta = { cwd, sessionPath };
+		S.firstUserText = null;
+		S.explicitName = "";
+		clearChat();
+		await rebuildFromState();
+		if (seq !== S.connect.seq) return;
+		appendNotice(`已切换会话 · ${tildify(sessionPath)}`);
+		if (S.diffView) refreshDiff();
+		els.input.focus();
+	} catch {
+		if (seq === S.connect.seq) {
+			return startProject(cwd, sessionPath);
+		}
+	}
+}
+
 async function startProject(cwd, sessionPath = null, { isRetry = false } = {}) {
 	const retry = isRetry ? S.connect.retry + 1 : 0;
 	const seq = ++S.connect.seq;
 	S.connect = { status: "connecting", seq, retry };
+	S.sessionMeta = { cwd, sessionPath };
+	S.switchingSession = true;
 	els.banner.hidden = true;
 	setConnectState("connecting", retry > 0 ? "pi 提前退出，正在重试…" : "正在连接 pi…");
 	setUiSessionActive(false);
@@ -3390,11 +3732,12 @@ async function startProject(cwd, sessionPath = null, { isRetry = false } = {}) {
 	} catch (err) {
 		if (seq === S.connect.seq) failConnect(`启动会话失败：${err.message}`);
 		return;
+	} finally {
+		if (seq === S.connect.seq) S.switchingSession = false;
 	}
 	if (seq !== S.connect.seq) return;
 
 	S.cwd = cwd;
-	S.sessionMeta = { cwd, sessionPath };
 	S.files = null;
 	S.filesAt = 0;
 	S.filesCwd = null;
@@ -3501,7 +3844,7 @@ async function refreshSessions() {
 		meta.title = `${tildify(s.cwd)}\n${tildify(s.file)}`;
 		el.appendChild(title);
 		el.appendChild(meta);
-		el.onclick = () => startProject(s.cwd, s.file);
+		el.onclick = () => activateSession(s.cwd, s.file);
 		els.sessionsList.appendChild(el);
 	};
 
@@ -3705,6 +4048,7 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("blur", closeCtxMenu);
 document.querySelector(".sidebar-scroll").addEventListener("scroll", closeCtxMenu, { passive: true });
+els.tvNodes.addEventListener("scroll", closeCtxMenu, { passive: true });
 
 // ---------------------------------------------------------------------------
 // 输入区
@@ -3716,10 +4060,28 @@ function autosizeInput() {
 }
 
 async function sendCurrent() {
-	const text = els.input.value.trim();
+	const rawVal = els.input.value;
+	const text = rawVal.trim();
 	if (!text && S.attachments.length === 0) return;
 	if (!S.cwd) {
 		toast("请先选择项目文件夹", "warning");
+		return;
+	}
+	if (!S.streaming && text.startsWith("!")) {
+		const cmdText = text.slice(1).trim();
+		if (!cmdText) {
+			toast("请在 ! 后输入要执行的 Shell 命令", "warning");
+			return;
+		}
+		if (S.attachments.length > 0) {
+			toast("Shell 命令模式不支持携带图片附件，请先移除图片", "warning");
+			return;
+		}
+		await runBashCommand(cmdText);
+		return;
+	}
+	if (S.bashRunning) {
+		toast("请等待当前 Shell 命令结束或先中止后再发送消息", "warning");
 		return;
 	}
 	const message = text || "请看图片";
@@ -3748,6 +4110,10 @@ async function sendCurrent() {
 }
 
 els.btnSend.addEventListener("click", async () => {
+	if (S.bashRunning) {
+		await abortActiveBash();
+		return;
+	}
 	if (S.streaming) {
 		// 圆形按钮此时是停止键
 		try {
@@ -3811,6 +4177,7 @@ els.input.addEventListener("keydown", (e) => {
 
 els.input.addEventListener("input", () => {
 	autosizeInput();
+	updateBashModeHint();
 	updateCmdPopup();
 	updateMentionPopup();
 });
@@ -4042,6 +4409,10 @@ els.sessionName.addEventListener("change", async () => {
 
 async function newChat() {
 	if (!S.cwd) return false;
+	if (S.streaming || S.bashRunning) {
+		toast("请等待当前生成或 Shell 命令结束后再新建对话", "warning");
+		return false;
+	}
 	try {
 		const r = await command({ type: "new_session", timeoutMs: 10000 });
 		if (r.data && r.data.cancelled) {
@@ -4084,6 +4455,7 @@ window.pi.onSessionEvent(({ kind, payload }) => {
 	if (kind === "event") {
 		handleEvent(payload);
 	} else if (kind === "exit") {
+		if (S.switchingSession) return;
 		S.streaming = false;
 		S.retrying = false;
 		S.compacting = false;

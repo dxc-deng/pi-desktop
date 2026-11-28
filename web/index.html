@@ -44,6 +44,7 @@
 					<button id="btn-title-menu" class="tb-icon-btn" title="会话操作"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
 					<div id="title-menu" class="tb-menu" hidden>
 						<button class="tb-menu-item" id="tm-new-chat"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg> 新建对话<span class="mm-key">Ctrl+N</span></button>
+						<button class="tb-menu-item" id="tm-fork"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M4.5 5v6M4.5 7.5c0-1 2.2-1 5.5-1"/></svg> 从历史分叉…</button>
 						<button class="tb-menu-item" id="tm-rename"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M10.3 2.8l2.9 2.9L6.5 12.4l-3.4.7.7-3.4z"/></svg> 重命名会话</button>
 						<button class="tb-menu-item" id="tm-export"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v7M5 7.5L8 10.5l3-3M3.5 12.5h9"/></svg> 导出会话（HTML）</button>
 						<div class="tb-menu-sep"></div>
@@ -145,10 +146,11 @@
 						spellcheck="false"></textarea>
 					<div id="composer-bar">
 						<button id="btn-attach" class="round-btn" title="添加图片附件"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></button>
-						<span id="ctx-ring" hidden title="">
+						<button type="button" id="ctx-ring" class="ctx-ring" hidden title="">
 							<svg viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="8"></circle><circle class="arc" cx="10" cy="10" r="8"></circle></svg>
 							<span id="ctx-ring-text"></span>
-						</span>
+						</button>
+						<span id="bash-badge" class="bash-badge" hidden>Shell · 结果记入上下文</span>
 						<select id="send-mode" hidden title="发送方式">
 							<option value="steer">插话</option>
 							<option value="followUp">完成后发送</option>

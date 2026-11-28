@@ -3,13 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **方案 A · `pi --mode rpc` 深度能力接入**：
+  - **会话热切换（`switch_session`）**：同项目内切换历史会话直接复用当前 `pi` 进程，无需销毁重启。
+  - **会话分叉回溯（`get_fork_messages` + `fork`）**：支持从标题栏菜单、命令面板或悬停用户消息气泡分叉，分支创建后自动将原消息填入输入框便于微调重发。
+  - **手动上下文压缩（`compact`）**：点击上下文环形进度或通过命令面板可传入可选保留重点（`customInstructions`）主动压缩。
+  - **内嵌 Shell 执行（`bash` / `abort_bash` + `!` 前缀）**：输入框以 `!` 开头自动进入 Shell 模式，实时流式接收 `bash_execution_update` 输出并支持中止，输出自动计入上下文。
 - **审查页增强**：支持未跟踪（`??`）文件内容预览与部分暂存（`MM`/`AM`/`RM`）工作区/已暂存双状态差异展示，并将「Diff 审查」统一简化为「审查」。
 - **文件树懒加载与预览**：支持 `relDir` 按需展开超深层目录、文件行右键菜单（预览文件内容、`@` 引用、在资源管理器中显示、复制相对/完整路径）以及只读代码预览面板。
 - **外观与 `pi` 路径引导**：新增跟随系统 / 浅色 / 深色主题切换（含深色语法高亮），在设置面板与欢迎页支持手动选择与持久化 `pi` 可执行文件路径。
 - **工程化与安装版**：新增 `tests/`（CTest 单元测试 + 审批扩展测试）、`.github/workflows/ci.yml` CI 工作流以及 `installer/pi-desktop.nsi` Windows 安装包构建配置。
 - 内置工具审批扩展 [`resources/pi-approval-extension.js`](../resources/pi-approval-extension.js) 并恢复设置面板中的「工具审批」开关，构建与 Release 打包自动包含 `resources/`。
 - 为助手消息中的 Markdown 代码块和助手回复尾栏增加一键复制按钮。
-- 将待办清单保存至 [`docs/TODO.md`](TODO.md)，精简并整理文档目录结构。
+- 将项目规划整理为演进路线图 [`docs/ROADMAP.md`](ROADMAP.md)（包含已完成里程碑及后续方案 B/C/D 规划），精简并整理文档目录结构。
 
 ### Changed
 - 架构后台化：将 `session:start`、`session:stop`、`files:watch` 与多图 Base64 编码迁移至独立 `LifecycleWorkerLoop` 后台线程，消除 UI 线程阻塞。
@@ -17,6 +22,8 @@
 - 在命令面板补齐「文件树 (`Ctrl+E`)」切换项。
 
 ### Fixed
+- 修复快速切换项目/监听时的后台任务冗余执行与 `app:pi-version` 缓存并发覆盖问题，支持设置 `pi` 路径后对失败会话自动重连。
+- 修复文件树自动刷新后深层懒加载节点丢失、滚动位置复位、视图切换未关闭右键菜单、多次改名摘要取旧名以及纯确认弹窗 `Enter` 焦点等问题。
 - 为无边框宿主窗口补充 `WS_SYSMENU` 样式，完善系统关闭 / 任务栏菜单行为。
 - 移除改设置与切换思考强度时的冗余成功气泡提示。
 
